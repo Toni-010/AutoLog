@@ -5,8 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -16,43 +15,94 @@ import com.example.autolog.ui.viewmodel.CarViewModel
 @Composable
 fun CarListScreen(viewModel: CarViewModel) {
 
-    // Получаем список автомобилей из ViewModel
+    // Получаем список автомобилей из Room через ViewModel
     val cars by viewModel.cars.collectAsStateWithLifecycle()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp)
-    ) {
+    // Показывать ли форму добавления
+    var showAddForm by remember { mutableStateOf(false) }
 
-        Text(
-            text = "Мои автомобили",
-            style = MaterialTheme.typography.headlineMedium
-        )
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        if (cars.isEmpty()) {
-
-            Text(
-                text = "Автомобилей пока нет"
-            )
-
-        } else {
-
-            LazyColumn(
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-
-                items(
-                    items = cars,
-                    key = { car -> car.id }
-                ) { car ->
-
-                    CarItem(car = car)
+        // Оранжевая кнопка добавления
+        floatingActionButton = {
+            if (cars.size < 10) {
+                FloatingActionButton(
+                    onClick = { showAddForm = true },
+                    containerColor = MaterialTheme.colorScheme.primary
+                ) {
+                    Text(
+                        text = "+",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
                 }
             }
         }
+    ) { paddingValues ->
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .padding(16.dp)
+        ) {
+
+            Text(
+                text = "Мои автомобили",
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            if (cars.isEmpty()) {
+
+                Text(
+                    text = "Автомобилей пока нет. Нажмите +, чтобы добавить.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+            } else {
+
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+
+                    items(
+                        items = cars,
+                        key = { car -> car.id }
+                    ) { car ->
+
+                        CarItem(car = car)
+                    }
+                }
+            }
+
+            if (cars.size >= 10) {
+                Text(
+                    text = "Достигнут лимит: 10 автомобилей",
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
+        }
+    }
+
+    // Открываем форму добавления
+    if (showAddForm) {
+
+        CarFormScreen(
+            existingCars = cars,
+
+            onSave = { car ->
+                viewModel.addCar(car)
+                showAddForm = false
+            },
+
+            onDismiss = {
+                showAddForm = false
+            }
+        )
     }
 }
 
@@ -60,7 +110,11 @@ fun CarListScreen(viewModel: CarViewModel) {
 fun CarItem(car: Car) {
 
     Card(
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier.fillMaxWidth(),
+
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
     ) {
 
         Column(
@@ -69,7 +123,8 @@ fun CarItem(car: Car) {
 
             Text(
                 text = "${car.brand} ${car.model}",
-                style = MaterialTheme.typography.titleLarge
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.primary
             )
 
             Spacer(modifier = Modifier.height(8.dp))

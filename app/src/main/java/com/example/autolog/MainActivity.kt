@@ -5,12 +5,12 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.material3.MaterialTheme
 import com.example.autolog.data.local.AutoLogDatabase
 import com.example.autolog.data.repository.CarRepository
 import com.example.autolog.ui.screens.CarListScreen
 import com.example.autolog.ui.viewmodel.CarViewModel
 import com.example.autolog.ui.viewmodel.CarViewModelFactory
+import com.example.autolog.ui.theme.AutoLogTheme
 
 class MainActivity : ComponentActivity() {
 
@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
         // Показываем экран автомобилей
         setContent {
 
-            MaterialTheme {
+            AutoLogTheme {
 
                 val carViewModel: CarViewModel = viewModel(
                     factory = factory
