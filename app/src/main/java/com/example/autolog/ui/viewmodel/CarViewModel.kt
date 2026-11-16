@@ -36,6 +36,18 @@ class CarViewModel(
         }
     }
 
+
+    // Сохраняем новый автомобиль или обновляем существующий.
+// Функция завершится после выполнения операции Room.
+    suspend fun saveCar(car: Car) {
+        if (car.id == 0L) {
+            repository.insertCar(car)
+        } else {
+            repository.updateCar(car)
+        }
+    }
+
+
     // Удаление автомобиля
     fun deleteCar(car: Car) {
         viewModelScope.launch {
