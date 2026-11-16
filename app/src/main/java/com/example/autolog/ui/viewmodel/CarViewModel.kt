@@ -1,0 +1,45 @@
+
+package com.example.autolog.ui.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.autolog.data.model.Car
+import com.example.autolog.data.repository.CarRepository
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class CarViewModel(
+    private val repository: CarRepository
+) : ViewModel() {
+
+    // Список автомобилей из базы данных
+    val cars: StateFlow<List<Car>> =
+        repository.allCars.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+    // Добавление нового автомобиля
+    fun addCar(car: Car) {
+        viewModelScope.launch {
+            repository.insertCar(car)
+        }
+    }
+
+    // Изменение автомобиля
+    fun updateCar(car: Car) {
+        viewModelScope.launch {
+            repository.updateCar(car)
+        }
+    }
+
+    // Удаление автомобиля
+    fun deleteCar(car: Car) {
+        viewModelScope.launch {
+            repository.deleteCar(car)
+        }
+    }
+}
