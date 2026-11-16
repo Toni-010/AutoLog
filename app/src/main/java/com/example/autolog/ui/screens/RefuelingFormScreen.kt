@@ -8,14 +8,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+
 import com.example.autolog.data.model.Car
 import com.example.autolog.data.model.Refueling
+
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
 import java.time.LocalDate
 import java.time.format.DateTimeParseException
 import java.util.Locale
@@ -28,33 +32,30 @@ fun RefuelingFormScreen(
     onDismiss: () -> Unit
 ) {
 
-    // Определяем режим формы
     val isEditing = initialRefueling != null
 
-    // Поля формы
+    // Дата заправки
     var date by remember(car.id, initialRefueling?.id) {
         mutableStateOf(
-            initialRefueling?.date
-                ?: LocalDate.now().toString()
+            initialRefueling?.date ?: LocalDate.now().toString()
         )
     }
 
+    // Количество литров
     var liters by remember(car.id, initialRefueling?.id) {
         mutableStateOf(
             initialRefueling?.liters?.toString() ?: ""
         )
     }
 
-    var pricePerLiter by remember(
-        car.id,
-        initialRefueling?.id
-    ) {
+    // Цена за литр
+    var pricePerLiter by remember(car.id, initialRefueling?.id) {
         mutableStateOf(
-            initialRefueling?.pricePerLiter?.toString()
-                ?: ""
+            initialRefueling?.pricePerLiter?.toString() ?: ""
         )
     }
 
+    // Пробег на момент заправки
     var mileage by remember(car.id, initialRefueling?.id) {
         mutableStateOf(
             initialRefueling?.mileage?.toString()
@@ -62,13 +63,20 @@ fun RefuelingFormScreen(
         )
     }
 
+    // Тип топлива
     var fuelType by remember(car.id, initialRefueling?.id) {
         mutableStateOf(
             initialRefueling?.fuelType ?: car.fuelType
         )
     }
 
-    // Состояния интерфейса
+    // НОВОЕ: признак полной заправки
+    var isFullTank by remember(car.id, initialRefueling?.id) {
+        mutableStateOf(
+            initialRefueling?.isFullTank ?: false
+        )
+    }
+
     var fuelMenuExpanded by remember {
         mutableStateOf(false)
     }
@@ -92,16 +100,14 @@ fun RefuelingFormScreen(
         "Газ"
     )
 
-    // Поддержка точки и запятой в дробных числах
+    // Разрешаем ввод через точку и запятую
     val litersNumber =
         liters.trim().replace(',', '.').toDoubleOrNull()
 
     val priceNumber =
-        pricePerLiter.trim()
-            .replace(',', '.')
-            .toDoubleOrNull()
+        pricePerLiter.trim().replace(',', '.').toDoubleOrNull()
 
-    // Предварительная стоимость заправки
+    // Автоматический расчёт стоимости
     val totalCost = if (
         litersNumber != null &&
         priceNumber != null &&
@@ -135,9 +141,7 @@ fun RefuelingFormScreen(
                 modifier = Modifier
                     .verticalScroll(rememberScrollState())
                     .padding(20.dp),
-
-                verticalArrangement =
-                    Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
 
                 // Заголовок
@@ -162,20 +166,17 @@ fun RefuelingFormScreen(
 
                 HorizontalDivider()
 
-                // Дата заправки
+                // Дата
                 OutlinedTextField(
                     value = date,
                     onValueChange = {
                         date = it
                         errorMessage = ""
                     },
-                    label = {
-                        Text("Дата заправки")
-                    },
+                    label = { Text("Дата заправки") },
                     supportingText = {
                         Text(
-                            "Формат ГГГГ-ММ-ДД. " +
-                                    "Будущие даты запрещены"
+                            "ГГГГ-ММ-ДД. Будущие даты запрещены"
                         )
                     },
                     singleLine = true,
@@ -183,16 +184,14 @@ fun RefuelingFormScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Количество топлива
+                // Литры
                 OutlinedTextField(
                     value = liters,
                     onValueChange = {
                         liters = it
                         errorMessage = ""
                     },
-                    label = {
-                        Text("Количество топлива (л)")
-                    },
+                    label = { Text("Количество топлива (л)") },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal
                     ),
@@ -201,16 +200,14 @@ fun RefuelingFormScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Цена топлива
+                // Цена за литр
                 OutlinedTextField(
                     value = pricePerLiter,
                     onValueChange = {
                         pricePerLiter = it
                         errorMessage = ""
                     },
-                    label = {
-                        Text("Цена за литр (₽)")
-                    },
+                    label = { Text("Цена за литр (₽)") },
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Decimal
                     ),
@@ -226,13 +223,11 @@ fun RefuelingFormScreen(
                         mileage = it
                         errorMessage = ""
                     },
-                    label = {
-                        Text("Пробег при заправке (км)")
-                    },
+                    label = { Text("Пробег при заправке (км)") },
                     supportingText = {
                         Text(
-                            "Пробег должен соответствовать " +
-                                    "соседним записям в истории"
+                            "Проверяется по соседним " +
+                                    "заправкам в истории"
                         )
                     },
                     keyboardOptions = KeyboardOptions(
@@ -268,9 +263,7 @@ fun RefuelingFormScreen(
                         fuelTypes.forEach { type ->
 
                             DropdownMenuItem(
-                                text = {
-                                    Text(type)
-                                },
+                                text = { Text(type) },
                                 onClick = {
                                     fuelType = type
                                     fuelMenuExpanded = false
@@ -281,7 +274,58 @@ fun RefuelingFormScreen(
                     }
                 }
 
-                // Автоматический расчёт стоимости
+                // НОВОЕ: выбор полной или частичной заправки
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor =
+                            MaterialTheme.colorScheme.surfaceVariant
+                    )
+                ) {
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement =
+                            Arrangement.spacedBy(12.dp)
+                    ) {
+
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement =
+                                Arrangement.spacedBy(4.dp)
+                        ) {
+
+                            Text(
+                                text = "Заправка до полного бака",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+
+                            Text(
+                                text = if (isFullTank)
+                                    "Бак заполнен полностью"
+                                else
+                                    "Частичная заправка",
+                                style = MaterialTheme.typography.bodySmall,
+                                color =
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Switch(
+                            checked = isFullTank,
+                            onCheckedChange = {
+                                isFullTank = it
+                            },
+                            enabled = !isSaving
+                        )
+                    }
+                }
+
+                // Общая стоимость
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(
@@ -312,7 +356,8 @@ fun RefuelingFormScreen(
                             } else {
                                 "Некорректная сумма"
                             },
-                            style = MaterialTheme.typography.headlineSmall,
+                            style =
+                                MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.secondary
                         )
                     }
@@ -341,26 +386,22 @@ fun RefuelingFormScreen(
                         Text("Отмена")
                     }
 
-                    Spacer(
-                        modifier = Modifier.width(8.dp)
-                    )
+                    Spacer(Modifier.width(8.dp))
 
                     Button(
                         enabled = !isSaving,
                         onClick = {
 
-                            // Проверяем дату
                             val parsedDate = try {
                                 LocalDate.parse(date.trim())
                             } catch (e: DateTimeParseException) {
                                 null
                             }
 
-                            // Проверяем пробег
                             val mileageNumber =
                                 mileage.trim().toIntOrNull()
 
-                            // Проверяем поля до обращения к Room
+                            // Проверяем введённые значения
                             errorMessage = when {
 
                                 parsedDate == null ->
@@ -383,7 +424,7 @@ fun RefuelingFormScreen(
                                             "быть больше 0"
 
                                 !totalCost.isFinite() ->
-                                    "Некорректная стоимость заправки"
+                                    "Некорректная стоимость"
 
                                 mileageNumber == null ||
                                         mileageNumber < 1 ->
@@ -412,8 +453,7 @@ fun RefuelingFormScreen(
                             val validMileage =
                                 mileageNumber ?: return@Button
 
-                            // Создаём запись для добавления
-                            // или редактирования
+                            // Создаём объект Refueling
                             val refueling = Refueling(
                                 id = initialRefueling?.id ?: 0L,
                                 carId = car.id,
@@ -421,24 +461,24 @@ fun RefuelingFormScreen(
                                 liters = validLiters,
                                 pricePerLiter = validPrice,
                                 mileage = validMileage,
-                                fuelType = fuelType
+                                fuelType = fuelType,
+
+                                // Сохраняем выбор пользователя
+                                isFullTank = isFullTank
                             )
 
-                            // Блокируем повторное нажатие
                             isSaving = true
 
                             scope.launch {
 
                                 try {
 
-                                    // Repository проверит:
-                                    // - дубликат даты
-                                    // - предыдущую заправку
-                                    // - следующую заправку
-                                    // - синхронизацию пробега
+                                    // Проверки даты, уникальности,
+                                    // пробега по соседям и
+                                    // запись в Room
                                     onSave(refueling)
 
-                                    // Закрываем только после успеха
+                                    // Закрываем после успеха
                                     onDismiss()
 
                                 } catch (e: CancellationException) {
@@ -447,7 +487,6 @@ fun RefuelingFormScreen(
 
                                 } catch (e: IllegalArgumentException) {
 
-                                    // Понятная ошибка валидации
                                     errorMessage =
                                         e.message ?: "Некорректные данные"
 

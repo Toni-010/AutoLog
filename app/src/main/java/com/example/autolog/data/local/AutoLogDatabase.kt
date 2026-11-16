@@ -13,7 +13,7 @@ import com.example.autolog.data.model.Refueling
         Car::class,
         Refueling::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AutoLogDatabase : RoomDatabase() {
@@ -39,7 +39,7 @@ abstract class AutoLogDatabase : RoomDatabase() {
                     "autolog_database"
                 )
                     // Сохраняем данные при переходе 2 -> 3
-                    .addMigrations(MIGRATION_1_2,MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2,MIGRATION_2_3, MIGRATION_3_4)
                     .build()
 
                 INSTANCE = instance

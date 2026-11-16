@@ -52,3 +52,20 @@ val MIGRATION_2_3 = object : Migration(2, 3) {
         )
     }
 }
+
+
+// Миграция Room: версия 3 -> версия 4
+// Добавляем признак полного бака.
+val MIGRATION_3_4 = object : Migration(3, 4) {
+
+    override fun migrate(db: SupportSQLiteDatabase) {
+
+        db.execSQL(
+            """
+            ALTER TABLE `refuelings`
+            ADD COLUMN `isFullTank`
+            INTEGER NOT NULL DEFAULT 0
+            """.trimIndent()
+        )
+    }
+}

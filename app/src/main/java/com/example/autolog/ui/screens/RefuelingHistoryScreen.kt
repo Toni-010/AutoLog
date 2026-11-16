@@ -584,6 +584,33 @@ private fun RefuelingCard(
                 )
             }
 
+
+            // Отображаем полный или частичный бак
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(8.dp)
+            ) {
+
+                Text(
+                    text = if (refueling.isFullTank) {
+                        "✓ Полный бак"
+                    } else {
+                        "Частичная заправка"
+                    },
+                    color = if (refueling.isFullTank) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(
+                        horizontal = 12.dp,
+                        vertical = 6.dp
+                    )
+                )
+            }
+
+
             HorizontalDivider(
                 color = MaterialTheme.colorScheme.outline
             )

@@ -1,6 +1,7 @@
 
 package com.example.autolog.data.model
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -19,10 +20,9 @@ import androidx.room.PrimaryKey
     ],
 
     indices = [
-        // Быстрый поиск заправок автомобиля
         Index(value = ["carId"]),
 
-        // Только одна заправка в день на автомобиль
+        // Одна заправка в день для одного автомобиля
         Index(
             value = ["carId", "date"],
             unique = true
@@ -34,26 +34,31 @@ data class Refueling(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
 
-    // Автомобиль, которому принадлежит запись
     val carId: Long,
 
     // Дата в формате ГГГГ-ММ-ДД
     val date: String,
 
-    // Объём топлива
+    // Количество топлива
     val liters: Double,
 
-    // Цена за литр
+    // Цена одного литра
     val pricePerLiter: Double,
 
-    // Пробег на момент заправки
+    // Пробег во время заправки
     val mileage: Int,
 
-    // Тип топлива
-    val fuelType: String
+    // Вид топлива
+    val fuelType: String,
+
+    // true — полный бак
+    // false — частичная заправка
+    @ColumnInfo(defaultValue = "0")
+    val isFullTank: Boolean = false
+
 ) {
 
-    // Рассчитываем стоимость автоматически
+    // Общая стоимость заправки
     val totalCost: Double
         get() = liters * pricePerLiter
 }
