@@ -6,15 +6,23 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import com.example.autolog.data.model.Car
+import com.example.autolog.data.model.Refueling
 
 @Database(
-    entities = [Car::class],
-    version = 1,
+    entities = [
+        Car::class,
+        Refueling::class
+    ],
+    version = 3,
     exportSchema = false
 )
 abstract class AutoLogDatabase : RoomDatabase() {
 
+    // Доступ к автомобилям
     abstract fun carDao(): CarDao
+
+    // Доступ к заправкам
+    abstract fun refuelingDao(): RefuelingDao
 
     companion object {
 
@@ -29,7 +37,10 @@ abstract class AutoLogDatabase : RoomDatabase() {
                     context.applicationContext,
                     AutoLogDatabase::class.java,
                     "autolog_database"
-                ).build()
+                )
+                    // Сохраняем данные при переходе 2 -> 3
+                    .addMigrations(MIGRATION_1_2,MIGRATION_2_3)
+                    .build()
 
                 INSTANCE = instance
                 instance
