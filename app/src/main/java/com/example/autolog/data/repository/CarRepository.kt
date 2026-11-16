@@ -22,9 +22,9 @@ class CarRepository(
         carDao.updateCar(car)
     }
 
-    // Удаление автомобиля
-    suspend fun deleteCar(car: Car) {
-        carDao.deleteCar(car)
+    // Удаление автомобиля с возвратом результата
+    suspend fun deleteCar(car: Car): Int {
+        return carDao.deleteCar(car)
     }
 
     // Поиск автомобиля по ID

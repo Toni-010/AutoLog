@@ -18,7 +18,7 @@ interface CarDao {
 
     // Удалить автомобиль
     @Delete
-    suspend fun deleteCar(car: Car)
+    suspend fun deleteCar(car: Car): Int
 
     // Получить список всех автомобилей
     @Query("SELECT * FROM cars ORDER BY id DESC")

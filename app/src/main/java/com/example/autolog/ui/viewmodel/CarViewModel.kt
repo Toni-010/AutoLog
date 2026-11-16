@@ -48,10 +48,18 @@ class CarViewModel(
     }
 
 
-    // Удаление автомобиля
-    fun deleteCar(car: Car) {
-        viewModelScope.launch {
-            repository.deleteCar(car)
+
+    // Удаление с ожиданием результата Room
+    suspend fun deleteCarAwait(car: Car) {
+
+        val deletedCount = repository.deleteCar(car)
+
+        // Если Room не удалил ни одной записи
+        if (deletedCount == 0) {
+            throw IllegalStateException(
+                "Автомобиль не найден в базе данных"
+            )
         }
     }
+
 }
