@@ -199,6 +199,11 @@ fun CarListScreen(
         mutableStateOf(false)
     }
 
+    // Открыт ли экран статистики.
+    var showStatistics by remember {
+        mutableStateOf(false)
+    }
+
     // -----------------------------------------
     // Состояния форм автомобиля
     // -----------------------------------------
@@ -235,6 +240,7 @@ fun CarListScreen(
         showMaintenance = false
         showReminders = false
         showAllReminders = false
+        showStatistics = false
     }
 
     // -----------------------------------------
@@ -262,6 +268,23 @@ fun CarListScreen(
 
     when {
 
+
+        // -----------------------------------------
+        // Экран статистики
+        // -----------------------------------------
+
+        showStatistics -> {
+
+            StatisticsRoute(
+                cars = cars,
+
+                onBack = {
+                    showStatistics = false
+                }
+            )
+        }
+
+
         // ---------------------------------
         // Общий список всех напоминаний
         // ---------------------------------
@@ -286,6 +309,7 @@ fun CarListScreen(
                     showRefuelings = false
                     showMaintenance = false
                     showAllReminders = false
+                    showStatistics = false
                 }
             )
         }
@@ -482,6 +506,24 @@ fun CarListScreen(
                                 }
                             }
                         }
+
+
+                        // Кнопка перехода к статистике.
+                        OutlinedButton(
+                            onClick = {
+                                showStatistics = true
+                            },
+
+                            modifier = Modifier.fillMaxWidth(),
+
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.primary
+                            )
+                        ) {
+
+                            Text("📊 Статистика")
+                        }
+
 
                         // Дополнительная подсказка.
                         if (dueRemindersCount > 0) {

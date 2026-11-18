@@ -59,4 +59,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     testImplementation("junit:junit:4.13.2")
     implementation("androidx.work:work-runtime-ktx:2.12.0")
+    implementation("com.patrykandpatrick.vico:compose:2.3.6")
+    implementation("com.patrykandpatrick.vico:compose-m3:2.3.6")
+
+
 }

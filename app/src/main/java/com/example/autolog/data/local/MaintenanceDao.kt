@@ -102,4 +102,17 @@ interface MaintenanceDao {
         carId: Long,
         newMileage: Int
     ): Int
+
+
+    // Все записи ТО и ремонтов для статистики.
+    @Query(
+        """
+        SELECT *
+        FROM maintenance_records
+        ORDER BY date ASC, id ASC
+        """
+    )
+    fun observeAllMaintenanceForStatistics():
+            Flow<List<Maintenance>>
+
 }

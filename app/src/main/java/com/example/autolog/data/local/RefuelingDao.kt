@@ -138,4 +138,20 @@ interface RefuelingDao {
         carId: Long,
         newMileage: Int
     ): Int
+
+
+    // Все заправки всех автомобилей для статистики.
+    //
+    // Flow автоматически передаёт обновлённый
+    // список, когда данные в Room меняются.
+    @Query(
+        """
+        SELECT *
+        FROM refuelings
+        ORDER BY date ASC, id ASC
+        """
+    )
+    fun observeAllRefuelingsForStatistics():
+            Flow<List<Refueling>>
+
 }
