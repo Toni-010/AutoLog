@@ -43,6 +43,12 @@ fun ReminderListScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
+    // ID напоминания, над которым сейчас
+    // выполняется операция.
+    var processingReminderId by remember {
+        mutableStateOf<Long?>(null)
+    }
+
     var showAddForm by remember(car.id) {
         mutableStateOf(false)
     }
@@ -226,8 +232,13 @@ fun ReminderListScreen(
                     key = { it.id }
                 ) { reminder ->
 
+
                     ReminderCard(
                         reminder = reminder,
+
+                        // Не разрешаем повторное нажатие,
+                        // пока операция выполняется.
+                        isProcessing = processingReminderId != null,
 
                         onEdit = {
                             editingReminder = reminder
@@ -236,8 +247,93 @@ fun ReminderListScreen(
                         onDelete = {
                             deleteError = ""
                             deletingReminder = reminder
+                        },
+
+                        // НОВОЕ: отметка о выполнении
+                        onComplete = {
+
+                            processingReminderId = reminder.id
+
+                            scope.launch {
+
+                                try {
+
+                                    viewModel.completeReminder(reminder)
+
+                                    Toast.makeText(
+                                        context,
+                                        "Напоминание выполнено",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+
+                                } catch (e: CancellationException) {
+
+                                    throw e
+
+                                } catch (e: Exception) {
+
+                                    Log.e(
+                                        "AutoLog",
+                                        "Ошибка завершения напоминания",
+                                        e
+                                    )
+
+                                    Toast.makeText(
+                                        context,
+                                        e.message ?: "Не удалось выполнить",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+
+                                } finally {
+
+                                    processingReminderId = null
+                                }
+                            }
+                        },
+
+                        // НОВОЕ: откладывание на 7 дней
+                        onSnooze = {
+
+                            processingReminderId = reminder.id
+
+                            scope.launch {
+
+                                try {
+
+                                    viewModel.snoozeReminder(reminder)
+
+                                    Toast.makeText(
+                                        context,
+                                        "Напоминание отложено на 7 дней",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+
+                                } catch (e: CancellationException) {
+
+                                    throw e
+
+                                } catch (e: Exception) {
+
+                                    Log.e(
+                                        "AutoLog",
+                                        "Ошибка откладывания напоминания",
+                                        e
+                                    )
+
+                                    Toast.makeText(
+                                        context,
+                                        e.message ?: "Не удалось отложить",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+
+                                } finally {
+
+                                    processingReminderId = null
+                                }
+                            }
                         }
                     )
+
                 }
             }
         }
@@ -433,15 +529,26 @@ fun ReminderListScreen(
 // Карточка одного напоминания
 // -----------------------------------
 
+
 @Composable
 private fun ReminderCard(
     reminder: Reminder,
+    isProcessing: Boolean,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onComplete: () -> Unit,
+    onSnooze: () -> Unit
 ) {
+
+    val isCompleted =
+        reminder.status == ReminderRepository.STATUS_COMPLETED
+
+    val isDue =
+        reminder.status == ReminderRepository.STATUS_DUE
 
     Card(
         modifier = Modifier.fillMaxWidth(),
+
         shape = RoundedCornerShape(16.dp),
 
         colors = CardDefaults.cardColors(
@@ -451,8 +558,13 @@ private fun ReminderCard(
 
         Column(
             modifier = Modifier.padding(16.dp),
+
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+
+            // ----------------------------------
+            // Заголовок
+            // ----------------------------------
 
             Text(
                 text = "🔔 ${reminder.category}",
@@ -468,29 +580,44 @@ private fun ReminderCard(
 
             HorizontalDivider()
 
+            // ----------------------------------
             // Условие срабатывания
+            // ----------------------------------
+
+            val conditionText = if (
+                reminder.conditionType ==
+                ReminderRepository.CONDITION_DATE
+            ) {
+
+                "📅 Дата: ${reminder.targetDate}"
+
+            } else {
+
+                "🚗 Пробег: ${reminder.targetMileage} км"
+            }
+
             Text(
-                text = if (
-                    reminder.conditionType ==
-                    ReminderRepository.CONDITION_DATE
-                ) {
-                    "📅 Дата: ${reminder.targetDate}"
-                } else {
-                    "🚗 Пробег: ${reminder.targetMileage} км"
-                },
+                text = conditionText,
                 color = MaterialTheme.colorScheme.onSurface
             )
 
+            // ----------------------------------
             // Повторяемость
+            // ----------------------------------
+
             val repeatText = when (reminder.repeatType) {
 
-                ReminderRepository.REPEAT_KM ->
+                ReminderRepository.REPEAT_KM -> {
                     "Каждые ${reminder.repeatInterval} км"
+                }
 
-                ReminderRepository.REPEAT_MONTHS ->
+                ReminderRepository.REPEAT_MONTHS -> {
                     "Каждые ${reminder.repeatInterval} месяцев"
+                }
 
-                else -> "Однократно"
+                else -> {
+                    "Однократно"
+                }
             }
 
             Text(
@@ -498,16 +625,31 @@ private fun ReminderCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // Текущее состояние напоминания
-            val statusText = when (reminder.status) {
+            // ----------------------------------
+            // Статус
+            // ----------------------------------
 
-                ReminderRepository.STATUS_DUE ->
-                    "Требует выполнения"
+            val isSnoozed =
+                reminder.snoozedUntilDate != null &&
+                        !isCompleted
 
-                ReminderRepository.STATUS_COMPLETED ->
+            val statusText = when {
+
+                isCompleted -> {
                     "Выполнено"
+                }
 
-                else -> "Ожидает"
+                isSnoozed -> {
+                    "Отложено до ${reminder.snoozedUntilDate}"
+                }
+
+                isDue -> {
+                    "Требует выполнения"
+                }
+
+                else -> {
+                    "Ожидает"
+                }
             }
 
             Surface(
@@ -517,14 +659,13 @@ private fun ReminderCard(
 
                 Text(
                     text = statusText,
+
                     modifier = Modifier.padding(
                         horizontal = 12.dp,
                         vertical = 6.dp
                     ),
-                    color = if (
-                        reminder.status ==
-                        ReminderRepository.STATUS_DUE
-                    ) {
+
+                    color = if (isDue) {
                         MaterialTheme.colorScheme.error
                     } else {
                         MaterialTheme.colorScheme.secondary
@@ -532,22 +673,66 @@ private fun ReminderCard(
                 )
             }
 
+            // ----------------------------------
+            // Выполнено / Отложить
+            // ----------------------------------
+
+            if (!isCompleted) {
+
+                // Кнопка выполнения доступна
+                // даже до наступления срока.
+                Button(
+                    onClick = onComplete,
+                    enabled = !isProcessing,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+
+                    Text("✓ Выполнено")
+                }
+
+                // Откладывать можно только
+                // напоминание, срок которого наступил.
+                if (isDue) {
+
+                    OutlinedButton(
+                        onClick = onSnooze,
+                        enabled = !isProcessing,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+
+                        Text("Отложить на 7 дней")
+                    }
+                }
+            }
+
+            HorizontalDivider()
+
+            // ----------------------------------
+            // Изменить / Удалить
+            // ----------------------------------
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+
+                horizontalArrangement =
+                    Arrangement.spacedBy(8.dp)
             ) {
 
                 OutlinedButton(
                     onClick = onEdit,
+                    enabled = !isProcessing,
                     modifier = Modifier.weight(1f)
                 ) {
+
                     Text("Изменить")
                 }
 
                 OutlinedButton(
                     onClick = onDelete,
+                    enabled = !isProcessing,
                     modifier = Modifier.weight(1f)
                 ) {
+
                     Text(
                         text = "Удалить",
                         color = MaterialTheme.colorScheme.error
@@ -557,6 +742,7 @@ private fun ReminderCard(
         }
     }
 }
+
 
 // -----------------------------------
 // Подключение экрана к Room

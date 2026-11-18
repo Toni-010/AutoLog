@@ -306,4 +306,210 @@ class ReminderRepository(
                     "$MAX_ACTIVE_REMINDERS активных напоминаний"
         }
     }
+
+
+// -------------------------------------------------
+// Отметить напоминание выполненным
+// -------------------------------------------------
+
+    suspend fun completeReminder(reminderId: Long) {
+
+        database.withTransaction {
+
+            val existing = reminderDao
+                .getReminderById(reminderId)
+                ?: throw IllegalStateException(
+                    "Напоминание не найдено"
+                )
+
+            // Повторное нажатие ничего не меняет.
+            if (existing.status == STATUS_COMPLETED) {
+                return@withTransaction
+            }
+
+            when (existing.repeatType) {
+
+                // ---------------------------------
+                // Однократное напоминание
+                // ---------------------------------
+
+                REPEAT_ONCE -> {
+
+                    val updatedRows = reminderDao.updateReminder(
+                        existing.copy(
+                            status = STATUS_COMPLETED,
+                            snoozedUntilDate = null
+                        )
+                    )
+
+                    check(updatedRows == 1) {
+                        "Не удалось завершить напоминание"
+                    }
+                }
+
+                // ---------------------------------
+                // Повторение по пробегу
+                // ---------------------------------
+
+                REPEAT_KM -> {
+
+                    val interval = existing.repeatInterval
+                        ?: throw IllegalStateException(
+                            "Не указан интервал повторения"
+                        )
+
+                    check(interval > 0) {
+                        "Интервал должен быть больше нуля"
+                    }
+
+                    val oldTarget = existing.targetMileage
+                        ?: throw IllegalStateException(
+                            "Не указан пробег напоминания"
+                        )
+
+                    val currentMileage = reminderDao
+                        .getCarMileage(existing.carId)
+                        ?: throw IllegalStateException(
+                            "Автомобиль не найден"
+                        )
+
+                    // Вычисляем количество циклов,
+                    // необходимых для перехода
+                    // за текущий пробег.
+                    val steps = if (currentMileage >= oldTarget) {
+
+                        (
+                                currentMileage.toLong() -
+                                        oldTarget.toLong()
+                                ) / interval.toLong() + 1L
+
+                    } else {
+
+                        1L
+                    }
+
+                    val nextMileage =
+                        oldTarget.toLong() +
+                                steps * interval.toLong()
+
+                    check(nextMileage <= Int.MAX_VALUE) {
+                        "Следующий пробег слишком большой"
+                    }
+
+                    val updatedRows = reminderDao.updateReminder(
+                        existing.copy(
+                            targetMileage = nextMileage.toInt(),
+                            status = STATUS_ACTIVE,
+                            notificationSent = false,
+                            snoozedUntilDate = null
+                        )
+                    )
+
+                    check(updatedRows == 1) {
+                        "Не удалось перенести напоминание"
+                    }
+                }
+
+                // ---------------------------------
+                // Повторение по месяцам
+                // ---------------------------------
+
+                REPEAT_MONTHS -> {
+
+                    val interval = existing.repeatInterval
+                        ?: throw IllegalStateException(
+                            "Не указан интервал повторения"
+                        )
+
+                    check(interval > 0) {
+                        "Интервал должен быть больше нуля"
+                    }
+
+                    val oldDate = existing.targetDate
+                        ?: throw IllegalStateException(
+                            "Не указана дата напоминания"
+                        )
+
+                    val today = LocalDate.now()
+
+                    // Первая дата следующего цикла.
+                    var nextDate = LocalDate.parse(oldDate)
+                        .plusMonths(interval.toLong())
+
+                    // Если прошлые циклы уже просрочены,
+                    // переходим к первой будущей дате.
+                    while (!nextDate.isAfter(today)) {
+
+                        nextDate = nextDate.plusMonths(
+                            interval.toLong()
+                        )
+                    }
+
+                    val updatedRows = reminderDao.updateReminder(
+                        existing.copy(
+                            targetDate = nextDate.toString(),
+                            status = STATUS_ACTIVE,
+                            notificationSent = false,
+                            snoozedUntilDate = null
+                        )
+                    )
+
+                    check(updatedRows == 1) {
+                        "Не удалось перенести напоминание"
+                    }
+                }
+
+                else -> {
+                    throw IllegalStateException(
+                        "Неизвестный тип повторения"
+                    )
+                }
+            }
+        }
+    }
+
+
+// -------------------------------------------------
+// Отложить напоминание на 7 дней
+// -------------------------------------------------
+
+    suspend fun snoozeReminder(reminderId: Long) {
+
+        database.withTransaction {
+
+            val existing = reminderDao
+                .getReminderById(reminderId)
+                ?: throw IllegalStateException(
+                    "Напоминание не найдено"
+                )
+
+            check(existing.status == STATUS_DUE) {
+                "Отложить можно только наступившее напоминание"
+            }
+
+            val newDate = LocalDate.now()
+                .plusDays(7)
+                .toString()
+
+            val updatedRows = reminderDao.updateReminder(
+                existing.copy(
+                    status = STATUS_ACTIVE,
+
+                    // При повторной проверке до этой даты
+                    // ReminderChecker пропустит запись.
+                    snoozedUntilDate = newDate,
+
+                    // После окончания отсрочки разрешаем
+                    // новое системное уведомление.
+                    notificationSent = false
+                )
+            )
+
+            check(updatedRows == 1) {
+                "Не удалось отложить напоминание"
+            }
+        }
+    }
+
+
 }

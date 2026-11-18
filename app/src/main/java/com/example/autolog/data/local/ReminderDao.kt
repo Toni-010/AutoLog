@@ -134,13 +134,16 @@ interface ReminderDao {
         carId: Long
     ): Int?
 
-    // Перевести активное напоминание в статус DUE.
-// Если оно уже DUE или COMPLETED,
-// этот запрос ничего не изменяет.
+
+    // Перевести напоминание в DUE.
+//
+// Одновременно очищаем дату откладывания,
+// поскольку отсрочка уже закончилась.
     @Query(
         """
     UPDATE reminders
-    SET status = 'DUE'
+    SET status = 'DUE',
+        snoozedUntilDate = NULL
     WHERE id = :reminderId
       AND status = 'ACTIVE'
     """
@@ -148,6 +151,7 @@ interface ReminderDao {
     suspend fun markAsDue(
         reminderId: Long
     ): Int
+
 
     // Зафиксировать отправку уведомления.
 //

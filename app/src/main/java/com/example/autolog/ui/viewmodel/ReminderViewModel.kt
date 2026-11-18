@@ -15,8 +15,7 @@ class ReminderViewModel(
     private val carId: Long
 ) : ViewModel() {
 
-    // Все напоминания выбранного автомобиля.
-    // Room автоматически обновит список при изменениях.
+    // Напоминания текущего автомобиля.
     val reminders = repository
         .getRemindersByCar(carId)
         .stateIn(
@@ -35,7 +34,7 @@ class ReminderViewModel(
         repository.saveReminder(reminder)
     }
 
-    // Удаление с ожиданием результата.
+    // Удаление.
     suspend fun deleteReminder(reminder: Reminder) {
 
         require(reminder.carId == carId) {
@@ -43,5 +42,27 @@ class ReminderViewModel(
         }
 
         repository.deleteReminder(reminder)
+    }
+
+    // НОВОЕ:
+    // Отметить напоминание выполненным.
+    suspend fun completeReminder(reminder: Reminder) {
+
+        require(reminder.carId == carId) {
+            "Напоминание относится к другому автомобилю"
+        }
+
+        repository.completeReminder(reminder.id)
+    }
+
+    // НОВОЕ:
+    // Отложить напоминание на 7 дней.
+    suspend fun snoozeReminder(reminder: Reminder) {
+
+        require(reminder.carId == carId) {
+            "Напоминание относится к другому автомобилю"
+        }
+
+        repository.snoozeReminder(reminder.id)
     }
 }
