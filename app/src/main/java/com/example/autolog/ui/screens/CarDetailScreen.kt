@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -17,9 +19,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 
 import com.example.autolog.data.local.AutoLogDatabase
 import com.example.autolog.data.model.Car
+
 import com.example.autolog.data.repository.RefuelingRepository
+import com.example.autolog.data.repository.MaintenanceRepository
+
 import com.example.autolog.ui.viewmodel.RefuelingViewModel
 import com.example.autolog.ui.viewmodel.RefuelingViewModelFactory
+
+import com.example.autolog.ui.viewmodel.MaintenanceViewModel
+import com.example.autolog.ui.viewmodel.MaintenanceViewModelFactory
 
 import java.util.Locale
 
@@ -29,7 +37,8 @@ fun CarDetailScreen(
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    onRefuelings: () -> Unit
+    onRefuelings: () -> Unit,
+    onMaintenance: () -> Unit
 ) {
 
     Scaffold(
@@ -40,20 +49,21 @@ fun CarDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .statusBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),
 
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
 
-            // Кнопка возврата к списку автомобилей
+            // Возврат к списку автомобилей
             TextButton(
                 onClick = onBack
             ) {
                 Text("← Назад к автомобилям")
             }
 
-            // Марка и модель
+            // Марка и модель автомобиля
             Text(
                 text = "${car.brand} ${car.model}",
                 style = MaterialTheme.typography.headlineMedium,
@@ -61,16 +71,16 @@ fun CarDetailScreen(
                 color = MaterialTheme.colorScheme.primary
             )
 
-            // Госномер
+            // Государственный номер
             Text(
                 text = car.licensePlate,
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            // --------------------------------------
+            // ------------------------------------
             // Информация об автомобиле
-            // --------------------------------------
+            // ------------------------------------
 
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -126,24 +136,24 @@ fun CarDetailScreen(
                 }
             }
 
-            // --------------------------------------
-            // НОВОЕ: настоящая статистика из Room
-            // --------------------------------------
+            // ------------------------------------
+            // Статистика автомобиля
+            // ------------------------------------
 
             CarStatisticsSection(
                 carId = car.id
             )
 
-            // --------------------------------------
-            // Управление автомобилем
-            // --------------------------------------
+            // ------------------------------------
+            // Кнопки перехода к журналам
+            // ------------------------------------
 
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
 
-                // Переход к истории заправок
+                // История заправок
                 Button(
                     onClick = onRefuelings,
                     modifier = Modifier.fillMaxWidth(),
@@ -155,7 +165,20 @@ fun CarDetailScreen(
                     Text("⛽ История заправок")
                 }
 
-                // Редактирование и удаление
+                // История технического обслуживания
+                Button(
+                    onClick = onMaintenance,
+                    modifier = Modifier.fillMaxWidth(),
+
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondary,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
+                    )
+                ) {
+                    Text("🔧 История обслуживания")
+                }
+
+                // Редактирование и удаление автомобиля
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -183,9 +206,9 @@ fun CarDetailScreen(
     }
 }
 
-// -------------------------------------------------
-// НОВОЕ: статистика выбранного автомобиля
-// -------------------------------------------------
+// ---------------------------------------------------
+// Статистика автомобиля из Room
+// ---------------------------------------------------
 
 @Composable
 private fun CarStatisticsSection(
@@ -194,65 +217,116 @@ private fun CarStatisticsSection(
 
     val context = LocalContext.current
 
-    // Получаем существующую базу Room
+    // Получаем общий экземпляр базы данных
     val database = remember(context) {
         AutoLogDatabase.getDatabase(context)
     }
 
-    // Создаём Repository заправок
-    val repository = remember(database) {
+    // ------------------------------------
+    // Repository для заправок
+    // ------------------------------------
+
+    val refuelingRepository = remember(database) {
         RefuelingRepository(
             database = database,
             refuelingDao = database.refuelingDao()
         )
     }
 
-    // Factory для ViewModel нужного автомобиля
-    val factory = remember(repository, carId) {
+    // Factory для статистики заправок
+    val refuelingFactory = remember(
+        refuelingRepository,
+        carId
+    ) {
         RefuelingViewModelFactory(
-            repository = repository,
+            repository = refuelingRepository,
             carId = carId
         )
     }
 
-    // Используем уже готовую RefuelingViewModel.
-    // Отдельный ключ нужен, чтобы статистика
-    // разных автомобилей не смешивалась.
-    val statsViewModel: RefuelingViewModel = viewModel(
-        key = "car_detail_stats_$carId",
-        factory = factory
+    // ViewModel заправок выбранного автомобиля
+    val refuelingViewModel: RefuelingViewModel = viewModel(
+        key = "car_detail_refuelings_$carId",
+        factory = refuelingFactory
     )
 
-    // Получаем записи о заправках
-    val refuelings by statsViewModel.refuelings
+    // Список заправок
+    val refuelings by refuelingViewModel.refuelings
         .collectAsStateWithLifecycle()
 
-    // Получаем автоматически рассчитанный расход
-    val consumption by statsViewModel.fuelConsumption
+    // Средний расход топлива
+    val consumption by refuelingViewModel.fuelConsumption
         .collectAsStateWithLifecycle()
 
-    // Сумма расходов на все заправки автомобиля
+    // Общие расходы на топливо
     val totalFuelExpenses = refuelings.sumOf {
         it.totalCost
     }
 
-    // Если подходящих интервалов нет,
-    // показываем "Нет данных", а не нулевой расход.
+    // ------------------------------------
+    // НОВОЕ: Repository для обслуживания
+    // ------------------------------------
+
+    val maintenanceRepository = remember(database) {
+        MaintenanceRepository(
+            database = database,
+            maintenanceDao = database.maintenanceDao()
+        )
+    }
+
+    // Factory для статистики обслуживания
+    val maintenanceFactory = remember(
+        maintenanceRepository,
+        carId
+    ) {
+        MaintenanceViewModelFactory(
+            repository = maintenanceRepository,
+            carId = carId
+        )
+    }
+
+    // НОВОЕ: ViewModel обслуживания автомобиля
+    val maintenanceViewModel: MaintenanceViewModel = viewModel(
+        key = "car_detail_maintenance_$carId",
+        factory = maintenanceFactory
+    )
+
+    // НОВОЕ: список работ по обслуживанию
+    val maintenanceRecords by maintenanceViewModel
+        .maintenanceRecords
+        .collectAsStateWithLifecycle()
+
+    // НОВОЕ: общие затраты на обслуживание
+    val totalMaintenanceExpenses by maintenanceViewModel
+        .totalExpenses
+        .collectAsStateWithLifecycle()
+
+    // ------------------------------------
+    // Форматируем значения для интерфейса
+    // ------------------------------------
+
     val averageConsumptionText =
         consumption.averageConsumption?.let { value ->
+
             String.format(
                 Locale("ru", "RU"),
                 "%.2f",
                 value
             )
+
         } ?: "Нет данных"
 
-    // Форматируем расходы в рублях
-    val fuelExpensesText = String.format(
-        Locale("ru", "RU"),
-        "%,.2f ₽",
+    val fuelExpensesText = formatCarRubles(
         totalFuelExpenses
     )
+
+    val maintenanceExpensesText = formatCarRubles(
+        totalMaintenanceExpenses
+    )
+
+    // ------------------------------------
+    // Карточка статистики
+    // ------------------------------------
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -285,6 +359,7 @@ private fun CarStatisticsSection(
                 CarStatisticTile(
                     title = "Средний расход",
                     value = averageConsumptionText,
+
                     unit = if (
                         consumption.averageConsumption != null
                     ) {
@@ -292,6 +367,7 @@ private fun CarStatisticsSection(
                     } else {
                         ""
                     },
+
                     modifier = Modifier.weight(1f)
                 )
 
@@ -302,6 +378,17 @@ private fun CarStatisticsSection(
                     modifier = Modifier.weight(1f)
                 )
             }
+
+            // ------------------------------------
+            // НОВОЕ: расходы на обслуживание
+            // ------------------------------------
+
+            CarStatisticTile(
+                title = "Расходы на обслуживание",
+                value = maintenanceExpensesText,
+                unit = "За всю историю обслуживания",
+                modifier = Modifier.fillMaxWidth()
+            )
 
             HorizontalDivider()
 
@@ -317,20 +404,18 @@ private fun CarStatisticsSection(
                 value = consumption.intervals.size.toString()
             )
 
-            HorizontalDivider()
-
-            // Будущий модуль обслуживания FR-04
+            // НОВОЕ: количество записей ТО
             CarDetailInfoRow(
-                label = "Расходы на обслуживание",
-                value = "Нет данных"
+                label = "Записей обслуживания",
+                value = maintenanceRecords.size.toString()
             )
         }
     }
 }
 
-// -------------------------------------------------
-// НОВОЕ: небольшая карточка показателя
-// -------------------------------------------------
+// ---------------------------------------------------
+// Карточка одного статистического показателя
+// ---------------------------------------------------
 
 @Composable
 private fun CarStatisticTile(
@@ -342,12 +427,10 @@ private fun CarStatisticTile(
 
     Card(
         modifier = modifier,
-
         shape = RoundedCornerShape(12.dp),
 
         colors = CardDefaults.cardColors(
-            containerColor =
-                MaterialTheme.colorScheme.surfaceVariant
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
         )
     ) {
 
@@ -384,9 +467,9 @@ private fun CarStatisticTile(
     }
 }
 
-// -------------------------------------------------
+// ---------------------------------------------------
 // Строка информации об автомобиле
-// -------------------------------------------------
+// ---------------------------------------------------
 
 @Composable
 private fun CarDetailInfoRow(
@@ -410,4 +493,19 @@ private fun CarDetailInfoRow(
             color = MaterialTheme.colorScheme.onSurface
         )
     }
+}
+
+// ---------------------------------------------------
+// Форматирование денежных значений
+// ---------------------------------------------------
+
+private fun formatCarRubles(
+    value: Double
+): String {
+
+    return String.format(
+        Locale("ru", "RU"),
+        "%,.2f ₽",
+        value
+    )
 }

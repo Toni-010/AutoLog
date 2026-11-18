@@ -7,13 +7,15 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import com.example.autolog.data.model.Car
 import com.example.autolog.data.model.Refueling
+import com.example.autolog.data.model.Maintenance
 
 @Database(
     entities = [
         Car::class,
-        Refueling::class
+        Refueling::class,
+        Maintenance::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AutoLogDatabase : RoomDatabase() {
@@ -23,6 +25,8 @@ abstract class AutoLogDatabase : RoomDatabase() {
 
     // Доступ к заправкам
     abstract fun refuelingDao(): RefuelingDao
+
+    abstract fun maintenanceDao(): MaintenanceDao
 
     companion object {
 
@@ -39,7 +43,7 @@ abstract class AutoLogDatabase : RoomDatabase() {
                     "autolog_database"
                 )
                     // Сохраняем данные при переходе 2 -> 3
-                    .addMigrations(MIGRATION_1_2,MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2,MIGRATION_2_3, MIGRATION_3_4,  MIGRATION_4_5)
                     .build()
 
                 INSTANCE = instance

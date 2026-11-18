@@ -69,3 +69,45 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
         )
     }
 }
+
+
+// Миграция базы данных с версии 4 на 5.
+// Добавляем таблицу технического обслуживания.
+val MIGRATION_4_5 = object : Migration(4, 5) {
+
+    override fun migrate(
+        db: SupportSQLiteDatabase
+    ) {
+
+        // Создаём таблицу обслуживания
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS
+            `maintenance_records` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `carId` INTEGER NOT NULL,
+                `date` TEXT NOT NULL,
+                `category` TEXT NOT NULL,
+                `mileage` INTEGER NOT NULL,
+                `cost` REAL NOT NULL,
+                `serviceName` TEXT NOT NULL,
+                `comment` TEXT NOT NULL,
+
+                FOREIGN KEY(`carId`)
+                REFERENCES `cars`(`id`)
+                ON UPDATE NO ACTION
+                ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+
+        // Индекс для быстрого поиска работ по машине
+        db.execSQL(
+            """
+            CREATE INDEX IF NOT EXISTS
+            `index_maintenance_records_carId`
+            ON `maintenance_records` (`carId`)
+            """.trimIndent()
+        )
+    }
+}
