@@ -23,6 +23,8 @@ import com.example.autolog.data.local.AutoLogDatabase
 import com.example.autolog.data.model.Car
 import com.example.autolog.data.model.Refueling
 import com.example.autolog.data.repository.RefuelingRepository
+import com.example.autolog.domain.calculator.ConsumptionInterval
+import com.example.autolog.domain.calculator.FuelConsumptionResult
 import com.example.autolog.ui.viewmodel.RefuelingViewModel
 import com.example.autolog.ui.viewmodel.RefuelingViewModelFactory
 
@@ -38,46 +40,41 @@ fun RefuelingHistoryScreen(
     onBack: () -> Unit
 ) {
 
-    // Получаем список заправок из Room.
-    // При добавлении, изменении или удалении
-    // список автоматически обновляется.
+    // Получаем историю заправок из Room.
     val refuelings by viewModel.refuelings
         .collectAsStateWithLifecycle()
 
-    // Контекст для уведомлений Toast.
-    val context = LocalContext.current
+    // НОВОЕ: получаем рассчитанный расход топлива.
+    val consumption by viewModel.fuelConsumption
+        .collectAsStateWithLifecycle()
 
-    // Область для запуска корутин.
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // Открыта ли форма добавления заправки.
+    // Состояния формы добавления и редактирования.
     var showAddForm by remember(car.id) {
         mutableStateOf(false)
     }
 
-    // Заправка, которую пользователь редактирует.
     var editingRefueling by remember(car.id) {
         mutableStateOf<Refueling?>(null)
     }
 
-    // Заправка, которую пользователь удаляет.
+    // Состояния удаления.
     var deletingRefueling by remember(car.id) {
         mutableStateOf<Refueling?>(null)
     }
 
-    // Выполняется ли удаление.
     var isDeleting by remember {
         mutableStateOf(false)
     }
 
-    // Сообщение об ошибке удаления.
     var deleteError by remember {
         mutableStateOf("")
     }
 
     // Системная кнопка "Назад".
-    // Когда открыта форма или диалог удаления,
-    // они обрабатывают закрытие самостоятельно.
+    // Если открыта форма, её закрытие обрабатывает Dialog.
     BackHandler(
         enabled = !showAddForm &&
                 editingRefueling == null &&
@@ -86,7 +83,7 @@ fun RefuelingHistoryScreen(
         onBack()
     }
 
-    // Рассчитываем общие расходы на топливо.
+    // Расходы за все заправки автомобиля.
     val totalExpenses = refuelings.sumOf {
         it.totalCost
     }
@@ -94,7 +91,7 @@ fun RefuelingHistoryScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
 
-        // Плавающая кнопка добавления заправки.
+        // Кнопка добавления заправки.
         floatingActionButton = {
 
             FloatingActionButton(
@@ -118,17 +115,18 @@ fun RefuelingHistoryScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    // Чтобы кнопка "Назад" не попадала
-                    // под системную шторку Pixel 7.
+                    // Исправление системной шторки Pixel 7.
                     .statusBarsPadding()
                     .padding(16.dp),
 
-                verticalArrangement =
-                    Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
 
                 TextButton(
-                    onClick = onBack
+                    onClick = onBack,
+                    enabled = !showAddForm &&
+                            editingRefueling == null &&
+                            deletingRefueling == null
                 ) {
                     Text("← Назад к автомобилю")
                 }
@@ -160,23 +158,19 @@ fun RefuelingHistoryScreen(
                 .padding(paddingValues)
                 .padding(horizontal = 16.dp),
 
-            verticalArrangement =
-                Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
 
-            // Отступ, чтобы FAB не перекрывал
-            // последнюю заправку в списке.
-            contentPadding = PaddingValues(
-                bottom = 96.dp
-            )
+            // Чтобы кнопка + не перекрывала
+            // последние карточки списка.
+            contentPadding = PaddingValues(bottom = 96.dp)
         ) {
 
-            // Карточки статистики.
+            // 1. Статистика количества и расходов.
             item {
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement =
-                        Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
 
                     RefuelingStatCard(
@@ -193,7 +187,50 @@ fun RefuelingHistoryScreen(
                 }
             }
 
-            // Если заправок ещё нет.
+            // 2. НОВОЕ: средний расход топлива.
+            item {
+
+                FuelConsumptionSummaryCard(
+                    result = consumption
+                )
+            }
+
+            // 3. НОВОЕ: результаты отдельных интервалов.
+            if (consumption.intervals.isNotEmpty()) {
+
+                item {
+
+                    Text(
+                        text = "Расход по интервалам",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                items(
+                    items = consumption.intervals,
+                    key = { interval ->
+                        "${interval.startDate}_${interval.endDate}"
+                    }
+                ) { interval ->
+
+                    ConsumptionIntervalCard(
+                        interval = interval
+                    )
+                }
+            }
+
+            // 4. Заголовок истории.
+            item {
+
+                Text(
+                    text = "Все заправки",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            // 5. История заправок.
             if (refuelings.isEmpty()) {
 
                 item {
@@ -202,7 +239,6 @@ fun RefuelingHistoryScreen(
 
             } else {
 
-                // Показываем все заправки автомобиля.
                 items(
                     items = refuelings,
                     key = { refueling -> refueling.id }
@@ -225,9 +261,9 @@ fun RefuelingHistoryScreen(
         }
     }
 
-    // -------------------------------------------------
-    // Форма добавления новой заправки
-    // -------------------------------------------------
+    // --------------------------------------------
+    // Форма добавления заправки.
+    // --------------------------------------------
 
     if (showAddForm) {
 
@@ -236,15 +272,8 @@ fun RefuelingHistoryScreen(
 
             onSave = { refueling ->
 
-                // Repository проверит:
-                // - дату;
-                // - уникальность дня;
-                // - пробег по соседним заправкам;
-                // - увеличение пробега автомобиля.
                 viewModel.saveRefueling(refueling)
 
-                // Показываем уведомление только
-                // после успешного сохранения в Room.
                 Toast.makeText(
                     context,
                     "Заправка успешно добавлена",
@@ -258,9 +287,9 @@ fun RefuelingHistoryScreen(
         )
     }
 
-    // -------------------------------------------------
-    // Форма редактирования заправки
-    // -------------------------------------------------
+    // --------------------------------------------
+    // Форма редактирования заправки.
+    // --------------------------------------------
 
     editingRefueling?.let { refueling ->
 
@@ -270,8 +299,6 @@ fun RefuelingHistoryScreen(
 
             onSave = { updatedRefueling ->
 
-                // Проверяем новую дату и пробег
-                // относительно соседних записей.
                 viewModel.saveRefueling(updatedRefueling)
 
                 Toast.makeText(
@@ -287,15 +314,14 @@ fun RefuelingHistoryScreen(
         )
     }
 
-    // -------------------------------------------------
-    // Диалог подтверждения удаления заправки
-    // -------------------------------------------------
+    // --------------------------------------------
+    // Диалог удаления заправки.
+    // --------------------------------------------
 
     deletingRefueling?.let { refueling ->
 
         AlertDialog(
 
-            // Не закрываем окно во время удаления.
             onDismissRequest = {
                 if (!isDeleting) {
                     deletingRefueling = null
@@ -310,8 +336,7 @@ fun RefuelingHistoryScreen(
             text = {
 
                 Column(
-                    verticalArrangement =
-                        Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
 
                     Text(
@@ -325,20 +350,16 @@ fun RefuelingHistoryScreen(
                         style = MaterialTheme.typography.bodySmall
                     )
 
-                    // Если возникла ошибка удаления,
-                    // показываем сообщение.
                     if (deleteError.isNotEmpty()) {
 
                         Text(
                             text = deleteError,
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodyMedium
+                            color = MaterialTheme.colorScheme.error
                         )
                     }
                 }
             },
 
-            // Кнопка "Удалить".
             confirmButton = {
 
                 Button(
@@ -348,7 +369,6 @@ fun RefuelingHistoryScreen(
 
                         if (!isDeleting) {
 
-                            // Сразу блокируем повторное нажатие.
                             isDeleting = true
                             deleteError = ""
 
@@ -356,10 +376,10 @@ fun RefuelingHistoryScreen(
 
                                 try {
 
-                                    // Ждём завершения удаления в Room.
+                                    // Ждём удаления из Room.
                                     viewModel.deleteRefueling(refueling)
 
-                                    // Закрываем окно после успеха.
+                                    // Закрываем только после успеха.
                                     deletingRefueling = null
 
                                     Toast.makeText(
@@ -370,27 +390,22 @@ fun RefuelingHistoryScreen(
 
                                 } catch (e: CancellationException) {
 
-                                    // Отмена корутины не считается
-                                    // обычной ошибкой.
                                     throw e
 
                                 } catch (e: Exception) {
 
-                                    // Подробности в Logcat.
                                     Log.e(
                                         "AutoLog",
                                         "Ошибка удаления заправки",
                                         e
                                     )
 
-                                    // Оставляем диалог открытым.
                                     deleteError =
                                         "Не удалось удалить заправку. " +
                                                 "Попробуйте ещё раз."
 
                                 } finally {
 
-                                    // Снимаем блокировку кнопок.
                                     isDeleting = false
                                 }
                             }
@@ -398,8 +413,11 @@ fun RefuelingHistoryScreen(
                     },
 
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
+                        containerColor =
+                            MaterialTheme.colorScheme.error,
+
+                        contentColor =
+                            MaterialTheme.colorScheme.onError
                     )
                 ) {
 
@@ -418,7 +436,6 @@ fun RefuelingHistoryScreen(
                 }
             },
 
-            // Кнопка "Отмена".
             dismissButton = {
 
                 TextButton(
@@ -438,9 +455,9 @@ fun RefuelingHistoryScreen(
     }
 }
 
-// -------------------------------------------------
-// Карточка статистики
-// -------------------------------------------------
+// --------------------------------------------
+// Карточка количества заправок и расходов.
+// --------------------------------------------
 
 @Composable
 private fun RefuelingStatCard(
@@ -461,9 +478,7 @@ private fun RefuelingStatCard(
 
         Column(
             modifier = Modifier.padding(16.dp),
-
-            verticalArrangement =
-                Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
 
             Text(
@@ -482,9 +497,144 @@ private fun RefuelingStatCard(
     }
 }
 
-// -------------------------------------------------
-// Сообщение, когда заправок нет
-// -------------------------------------------------
+// --------------------------------------------
+// НОВОЕ: общая статистика расхода топлива.
+// --------------------------------------------
+
+@Composable
+private fun FuelConsumptionSummaryCard(
+    result: FuelConsumptionResult
+) {
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+
+        shape = RoundedCornerShape(16.dp),
+
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    ) {
+
+        Column(
+            modifier = Modifier.padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+
+            Text(
+                text = "Средний расход топлива",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.primary
+            )
+
+            HorizontalDivider()
+
+            // Если расчёт пока невозможен.
+            if (result.averageConsumption == null) {
+
+                Text(
+                    text = "Недостаточно данных для расчёта",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Text(
+                    text = "Для расчёта нужны минимум две " +
+                            "полные заправки с положительной " +
+                            "разницей пробега.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+            } else {
+
+                Text(
+                    text = formatConsumption(
+                        result.averageConsumption
+                    ) + " л/100 км",
+
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+
+                HorizontalDivider()
+
+                RefuelingInfoRow(
+                    label = "Расчётный пробег",
+                    value = "${result.totalDistanceKm} км"
+                )
+
+                RefuelingInfoRow(
+                    label = "Учтено топлива",
+                    value = "${formatNumber(result.totalFuelLiters)} л"
+                )
+
+                RefuelingInfoRow(
+                    label = "Интервалов расчёта",
+                    value = result.intervals.size.toString()
+                )
+            }
+        }
+    }
+}
+
+// --------------------------------------------
+// НОВОЕ: карточка расхода за один интервал.
+// --------------------------------------------
+
+@Composable
+private fun ConsumptionIntervalCard(
+    interval: ConsumptionInterval
+) {
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+
+        shape = RoundedCornerShape(16.dp),
+
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    ) {
+
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+
+            Text(
+                text = "${interval.startDate} — ${interval.endDate}",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold
+            )
+
+            RefuelingInfoRow(
+                label = "Расстояние",
+                value = "${interval.distanceKm} км"
+            )
+
+            RefuelingInfoRow(
+                label = "Топливо",
+                value = "${formatNumber(interval.fuelLiters)} л"
+            )
+
+            HorizontalDivider()
+
+            RefuelingInfoRow(
+                label = "Средний расход",
+                value = formatConsumption(
+                    interval.consumptionPer100Km
+                ) + " л/100 км"
+            )
+        }
+    }
+}
+
+// --------------------------------------------
+// Пустое состояние истории.
+// --------------------------------------------
 
 @Composable
 private fun EmptyRefuelingState() {
@@ -492,9 +642,7 @@ private fun EmptyRefuelingState() {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 24.dp),
-
-        shape = RoundedCornerShape(20.dp),
+            .padding(top = 12.dp),
 
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
@@ -508,8 +656,7 @@ private fun EmptyRefuelingState() {
 
             horizontalAlignment = Alignment.CenterHorizontally,
 
-            verticalArrangement =
-                Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
 
             Text(
@@ -520,23 +667,21 @@ private fun EmptyRefuelingState() {
             Text(
                 text = "Заправок пока нет",
                 style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
 
             Text(
-                text = "Нажмите +, чтобы добавить " +
-                        "первую заправку автомобиля.",
-                style = MaterialTheme.typography.bodyMedium,
+                text = "Нажмите +, чтобы добавить первую " +
+                        "заправку автомобиля.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
 }
 
-// -------------------------------------------------
-// Карточка одной заправки
-// -------------------------------------------------
+// --------------------------------------------
+// Карточка одной заправки.
+// --------------------------------------------
 
 @Composable
 private fun RefuelingCard(
@@ -557,12 +702,9 @@ private fun RefuelingCard(
 
         Column(
             modifier = Modifier.padding(16.dp),
-
-            verticalArrangement =
-                Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
 
-            // Дата и тип топлива.
             Row(
                 modifier = Modifier.fillMaxWidth(),
 
@@ -572,20 +714,17 @@ private fun RefuelingCard(
 
                 Text(
                     text = "⛽ ${refueling.date}",
-                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.Bold
                 )
 
                 Text(
                     text = refueling.fuelType,
-                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
-
-            // Отображаем полный или частичный бак
+            // Полный или частичный бак.
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 shape = RoundedCornerShape(8.dp)
@@ -597,12 +736,15 @@ private fun RefuelingCard(
                     } else {
                         "Частичная заправка"
                     },
+
                     color = if (refueling.isFullTank) {
                         MaterialTheme.colorScheme.secondary
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
+
                     style = MaterialTheme.typography.bodySmall,
+
                     modifier = Modifier.padding(
                         horizontal = 12.dp,
                         vertical = 6.dp
@@ -610,10 +752,7 @@ private fun RefuelingCard(
                 )
             }
 
-
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outline
-            )
+            HorizontalDivider()
 
             RefuelingInfoRow(
                 label = "Количество",
@@ -630,11 +769,8 @@ private fun RefuelingCard(
                 value = "${refueling.mileage} км"
             )
 
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outline
-            )
+            HorizontalDivider()
 
-            // Общая стоимость.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -643,23 +779,21 @@ private fun RefuelingCard(
 
                 Text(
                     text = "Стоимость",
-                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 Text(
                     text = formatRubles(refueling.totalCost),
                     style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.secondary,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.secondary
                 )
             }
 
-            // Кнопки редактирования и удаления.
+            // Редактирование и удаление.
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement =
-                    Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
 
                 OutlinedButton(
@@ -683,9 +817,9 @@ private fun RefuelingCard(
     }
 }
 
-// -------------------------------------------------
-// Строка с информацией о заправке
-// -------------------------------------------------
+// --------------------------------------------
+// Строка с характеристикой или показателем.
+// --------------------------------------------
 
 @Composable
 private fun RefuelingInfoRow(
@@ -710,9 +844,9 @@ private fun RefuelingInfoRow(
     }
 }
 
-// -------------------------------------------------
-// Форматирование чисел
-// -------------------------------------------------
+// --------------------------------------------
+// Форматирование значений.
+// --------------------------------------------
 
 private fun formatNumber(value: Double): String {
 
@@ -732,9 +866,18 @@ private fun formatRubles(value: Double): String {
     )
 }
 
-// -------------------------------------------------
-// Подключение истории заправок к базе Room
-// -------------------------------------------------
+private fun formatConsumption(value: Double): String {
+
+    return String.format(
+        Locale("ru", "RU"),
+        "%.2f",
+        value
+    )
+}
+
+// --------------------------------------------
+// Подключение экрана к Room.
+// --------------------------------------------
 
 @Composable
 fun RefuelingHistoryRoute(
@@ -744,14 +887,10 @@ fun RefuelingHistoryRoute(
 
     val context = LocalContext.current
 
-    // Получаем экземпляр базы данных.
     val database = remember(context) {
         AutoLogDatabase.getDatabase(context)
     }
 
-    // Создаём Repository.
-    // Передаём и базу данных, и DAO,
-    // поскольку Repository использует транзакции.
     val repository = remember(database) {
         RefuelingRepository(
             database = database,
@@ -759,7 +898,6 @@ fun RefuelingHistoryRoute(
         )
     }
 
-    // Factory для выбранного автомобиля.
     val factory = remember(repository, car.id) {
         RefuelingViewModelFactory(
             repository = repository,
@@ -767,13 +905,11 @@ fun RefuelingHistoryRoute(
         )
     }
 
-    // Получаем ViewModel для конкретного автомобиля.
     val refuelingViewModel: RefuelingViewModel = viewModel(
         key = "refueling_${car.id}",
         factory = factory
     )
 
-    // Открываем экран истории заправок.
     RefuelingHistoryScreen(
         car = car,
         viewModel = refuelingViewModel,

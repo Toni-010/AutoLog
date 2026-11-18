@@ -6,8 +6,10 @@ import androidx.lifecycle.viewModelScope
 
 import com.example.autolog.data.model.Refueling
 import com.example.autolog.data.repository.RefuelingRepository
+import com.example.autolog.domain.calculator.FuelConsumptionCalculator
 
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
 class RefuelingViewModel(
@@ -15,9 +17,8 @@ class RefuelingViewModel(
     private val carId: Long
 ) : ViewModel() {
 
-    // Получаем заправки конкретного автомобиля из Room.
-    // StateFlow автоматически обновляет интерфейс,
-    // когда данные в таблице refuelings изменяются.
+    // Все заправки выбранного автомобиля.
+    // Room автоматически сообщает об их изменениях.
     val refuelings = repository
         .getRefuelingsByCar(carId)
         .stateIn(
@@ -26,36 +27,46 @@ class RefuelingViewModel(
             initialValue = emptyList()
         )
 
+    // НОВОЕ: автоматический расчёт расхода топлива.
+    // Каждый раз, когда Room сообщает об изменении
+    // списка заправок, запускаем калькулятор.
+    val fuelConsumption = refuelings
+        .map { refuelingList ->
+
+            FuelConsumptionCalculator.calculate(
+                refuelingList
+            )
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+
+            // Пока Room не загрузила историю,
+            // расчёт выполняем для пустого списка.
+            initialValue = FuelConsumptionCalculator.calculate(
+                emptyList()
+            )
+        )
+
     // Добавление или редактирование заправки.
-    // Repository сам определяет операцию по ID:
-    // id = 0 — новая заправка;
-    // id != 0 — редактирование.
     suspend fun saveRefueling(refueling: Refueling) {
 
-        // Запрещаем сохранять заправку
-        // для другого автомобиля.
         require(refueling.carId == carId) {
             "Заправка относится к другому автомобилю"
         }
 
-        // Ожидаем завершения проверки и сохранения.
-        // В Repository проверяются:
-        // 1. Дата не в будущем.
-        // 2. Не больше одной заправки в день.
-        // 3. Пробег относительно соседних записей.
-        // 4. Обновление пробега автомобиля при увеличении.
+        // Repository проверит дату, уникальность,
+        // соседние пробеги и сохранит данные.
         repository.saveRefueling(refueling)
     }
 
-    // Удаление существующей заправки.
+    // Удаление заправки с ожиданием результата.
     suspend fun deleteRefueling(refueling: Refueling) {
 
-        // Проверяем принадлежность автомобилю.
         require(refueling.carId == carId) {
             "Заправка относится к другому автомобилю"
         }
 
-        // Дожидаемся удаления записи из Room.
         repository.deleteRefueling(refueling)
     }
 }

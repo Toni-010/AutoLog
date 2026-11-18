@@ -61,4 +61,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
 
 
+    testImplementation("junit:junit:4.13.2")
+
 }
