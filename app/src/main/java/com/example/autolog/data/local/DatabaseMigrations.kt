@@ -111,3 +111,46 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
         )
     }
 }
+
+
+// Миграция Room: версия 5 -> версия 6.
+// Создаём таблицу напоминаний.
+val MIGRATION_5_6 = object : Migration(5, 6) {
+
+    override fun migrate(
+        db: SupportSQLiteDatabase
+    ) {
+
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `reminders` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `carId` INTEGER NOT NULL,
+                `category` TEXT NOT NULL,
+                `message` TEXT NOT NULL,
+                `conditionType` TEXT NOT NULL,
+                `targetDate` TEXT,
+                `targetMileage` INTEGER,
+                `repeatType` TEXT NOT NULL,
+                `repeatInterval` INTEGER,
+                `status` TEXT NOT NULL,
+                `notificationSent` INTEGER NOT NULL,
+                `snoozedUntilDate` TEXT,
+
+                FOREIGN KEY(`carId`)
+                REFERENCES `cars`(`id`)
+                ON UPDATE NO ACTION
+                ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE INDEX IF NOT EXISTS
+            `index_reminders_carId`
+            ON `reminders` (`carId`)
+            """.trimIndent()
+        )
+    }
+}

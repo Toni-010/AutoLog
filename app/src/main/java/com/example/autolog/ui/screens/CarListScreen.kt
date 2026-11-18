@@ -1,179 +1,399 @@
 
 package com.example.autolog.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.util.Log
 import android.widget.Toast
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+
+import androidx.core.content.ContextCompat
+
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 import com.example.autolog.data.model.Car
+import com.example.autolog.notifications.ReminderScheduler
 import com.example.autolog.ui.viewmodel.CarViewModel
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+
 
 @Composable
 fun CarListScreen(
     viewModel: CarViewModel
 ) {
 
-    // Получаем список автомобилей из Room.
+    // -----------------------------------------
+    // Данные и контекст приложения
+    // -----------------------------------------
+
+    // Получаем автомобили из Room.
     val cars by viewModel.cars.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
-    // ID автомобиля, карточка которого открыта.
+
+    // -----------------------------------------
+    // Система напоминаний
+    // -----------------------------------------
+
+    // Запрос разрешения на системные уведомления.
+    val notificationPermissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts
+                .RequestPermission()
+        ) { granted ->
+
+            if (granted) {
+
+                // После разрешения проверяем
+                // напоминания, которые уже наступили.
+                ReminderScheduler.checkNow(context)
+            }
+        }
+
+
+    // При первом открытии экрана
+    // регистрируем периодический Worker.
+    LaunchedEffect(context) {
+
+        ReminderScheduler.schedulePeriodic(context)
+
+        // На Android 13 и новее необходимо
+        // разрешение POST_NOTIFICATIONS.
+        if (
+            Build.VERSION.SDK_INT >=
+            Build.VERSION_CODES.TIRAMISU
+        ) {
+
+            val permissionGranted =
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+
+            if (!permissionGranted) {
+
+                notificationPermissionLauncher.launch(
+                    Manifest.permission.POST_NOTIFICATIONS
+                )
+            }
+        }
+    }
+
+
+    // -----------------------------------------
+    // Проверка при возвращении в приложение
+    // -----------------------------------------
+
+    // Это нужно, например, когда пользователь:
+    // 1. Создал напоминание по дате.
+    // 2. Перешёл в настройки Android.
+    // 3. Изменил системную дату.
+    // 4. Вернулся в AutoLog.
+
+    DisposableEffect(lifecycleOwner, context) {
+
+        val observer = LifecycleEventObserver {
+                _, event ->
+
+            if (event == Lifecycle.Event.ON_RESUME) {
+
+                ReminderScheduler.checkNow(context)
+            }
+        }
+
+        lifecycleOwner.lifecycle.addObserver(observer)
+
+        onDispose {
+
+            lifecycleOwner.lifecycle.removeObserver(
+                observer
+            )
+        }
+    }
+
+
+    // -----------------------------------------
+    // Проверка при изменении пробега
+    // -----------------------------------------
+
+    // Сохраняем текущие значения пробега
+    // всех автомобилей.
+    //
+    // Когда пробег изменяется из-за:
+    // - редактирования автомобиля;
+    // - добавления заправки;
+    // - технического обслуживания;
+    // Room передаёт обновлённый список.
+
+    val mileageSnapshot = cars.map { car ->
+
+        car.id to car.mileage
+    }
+
+    LaunchedEffect(mileageSnapshot) {
+
+        // Не запускаем лишнюю проверку,
+        // если автомобилей пока нет.
+        if (cars.isNotEmpty()) {
+
+            ReminderScheduler.checkNow(context)
+        }
+    }
+
+
+    // -----------------------------------------
+    // Состояния навигации
+    // -----------------------------------------
+
+    // ID выбранного автомобиля.
     var selectedCarId by remember {
+
         mutableStateOf<Long?>(null)
     }
 
-    // Выбранный автомобиль.
-    val selectedCar = cars.find {
-        it.id == selectedCarId
+    // Выбранный автомобиль берём
+    // из актуального списка Room.
+    val selectedCar = cars.find { car ->
+
+        car.id == selectedCarId
     }
 
-    // Показываем ли историю заправок.
+    // История заправок.
     var showRefuelings by remember {
+
         mutableStateOf(false)
     }
 
-    // НОВОЕ: показываем ли историю обслуживания.
+    // История технического обслуживания.
     var showMaintenance by remember {
+
         mutableStateOf(false)
     }
 
-    // Открыта ли форма добавления автомобиля.
+    // Экран напоминаний.
+    var showReminders by remember {
+
+        mutableStateOf(false)
+    }
+
+
+    // -----------------------------------------
+    // Состояния форм автомобиля
+    // -----------------------------------------
+
+    // Добавление.
     var showAddForm by remember {
+
         mutableStateOf(false)
     }
 
-    // Автомобиль, который редактируется.
+    // Редактирование.
     var editingCar by remember {
+
         mutableStateOf<Car?>(null)
     }
 
-    // Автомобиль, который пользователь хочет удалить.
+    // Удаление.
     var deletingCar by remember {
+
         mutableStateOf<Car?>(null)
     }
 
     // Выполняется ли удаление.
     var isDeleting by remember {
+
         mutableStateOf(false)
     }
 
-    // Ошибка удаления.
+    // Сообщение об ошибке удаления.
     var deleteError by remember {
+
         mutableStateOf("")
     }
 
-    // Если выбранный автомобиль был удалён,
-    // закрываем связанные с ним экраны.
-    LaunchedEffect(selectedCarId, selectedCar, cars) {
 
-        if (
-            selectedCarId != null &&
-            selectedCar == null
-        ) {
-            selectedCarId = null
-            showRefuelings = false
-            showMaintenance = false
-        }
+    // -----------------------------------------
+    // Закрытие карточки автомобиля
+    // -----------------------------------------
+
+    fun closeCarDetails() {
+
+        selectedCarId = null
+
+        showRefuelings = false
+        showMaintenance = false
+        showReminders = false
     }
 
-    // Обработка системной кнопки "Назад"
-    // на экране информации об автомобиле.
+
+    // -----------------------------------------
+    // Системная кнопка "Назад"
+    // -----------------------------------------
+
+    // Здесь обрабатываем возврат
+    // только из карточки автомобиля.
+    //
+    // Для истории заправок, обслуживания
+    // и напоминаний обработчики уже
+    // реализованы в соответствующих экранах.
+
     BackHandler(
         enabled =
             selectedCar != null &&
                     !showRefuelings &&
                     !showMaintenance &&
+                    !showReminders &&
                     !showAddForm &&
                     editingCar == null &&
                     deletingCar == null
     ) {
 
-        selectedCarId = null
+        closeCarDetails()
     }
 
-    // -------------------------------------------
-    // Выбор отображаемого экрана.
-    // -------------------------------------------
+
+    // -----------------------------------------
+    // Выбор отображаемого экрана
+    // -----------------------------------------
 
     when {
 
-        // НОВОЕ: история технического обслуживания.
+        // ---------------------------------
+        // Напоминания
+        // ---------------------------------
+
+        selectedCar != null && showReminders -> {
+
+            ReminderListRoute(
+                car = selectedCar,
+
+                onBack = {
+
+                    showReminders = false
+                }
+            )
+        }
+
+
+        // ---------------------------------
+        // История технического обслуживания
+        // ---------------------------------
+
         selectedCar != null && showMaintenance -> {
 
             MaintenanceHistoryRoute(
                 car = selectedCar,
 
                 onBack = {
+
                     showMaintenance = false
                 }
             )
         }
 
-        // История заправок.
+
+        // ---------------------------------
+        // История заправок
+        // ---------------------------------
+
         selectedCar != null && showRefuelings -> {
 
             RefuelingHistoryRoute(
                 car = selectedCar,
 
                 onBack = {
+
                     showRefuelings = false
                 }
             )
         }
 
-        // Подробная информация об автомобиле.
+
+        // ---------------------------------
+        // Информация об автомобиле
+        // ---------------------------------
+
         selectedCar != null -> {
 
             CarDetailScreen(
                 car = selectedCar,
 
+                // Возврат к списку автомобилей.
                 onBack = {
-                    selectedCarId = null
-                    showRefuelings = false
-                    showMaintenance = false
+
+                    closeCarDetails()
                 },
 
+                // Редактирование автомобиля.
                 onEdit = {
+
                     editingCar = selectedCar
                 },
 
+                // Удаление автомобиля.
                 onDelete = {
+
                     deleteError = ""
                     deletingCar = selectedCar
                 },
 
+                // История заправок.
                 onRefuelings = {
-                    showMaintenance = false
+
                     showRefuelings = true
+                    showMaintenance = false
+                    showReminders = false
                 },
 
-                // НОВОЕ: переход в историю обслуживания.
+                // История обслуживания.
                 onMaintenance = {
+
                     showRefuelings = false
                     showMaintenance = true
+                    showReminders = false
+                },
+
+                // Экран напоминаний.
+                onReminders = {
+
+                    showRefuelings = false
+                    showMaintenance = false
+                    showReminders = true
                 }
             )
         }
 
-        // Основной список автомобилей.
+
+        // ---------------------------------
+        // Главный экран автомобилей
+        // ---------------------------------
+
         else -> {
 
             Scaffold(
@@ -203,34 +423,47 @@ fun CarListScreen(
                         Text(
                             text = "Выберите автомобиль " +
                                     "или добавьте новый",
-                            style = MaterialTheme.typography.bodyMedium,
+
+                            style =
+                                MaterialTheme.typography.bodyMedium,
+
                             color =
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                MaterialTheme.colorScheme
+                                    .onSurfaceVariant
                         )
 
                         Text(
                             text = "Автомобилей: ${cars.size} / 10",
-                            style = MaterialTheme.typography.bodySmall,
+
+                            style =
+                                MaterialTheme.typography.bodySmall,
+
                             color =
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                                MaterialTheme.colorScheme
+                                    .onSurfaceVariant
                         )
                     }
                 },
 
+                // Добавление автомобиля.
                 floatingActionButton = {
 
                     FloatingActionButton(
                         onClick = {
+
                             showAddForm = true
                         },
+
                         containerColor =
                             MaterialTheme.colorScheme.primary
                     ) {
 
                         Text(
                             text = "+",
+
                             style =
                                 MaterialTheme.typography.headlineMedium,
+
                             color =
                                 MaterialTheme.colorScheme.onPrimary
                         )
@@ -239,9 +472,13 @@ fun CarListScreen(
 
             ) { paddingValues ->
 
+
                 if (cars.isEmpty()) {
 
-                    // Список автомобилей пока пуст.
+                    // ---------------------------------
+                    // Пустой список автомобилей
+                    // ---------------------------------
+
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -274,21 +511,27 @@ fun CarListScreen(
 
                                 Text(
                                     text = "🚗",
+
                                     style =
-                                        MaterialTheme.typography.displayMedium
+                                        MaterialTheme.typography
+                                            .displayMedium
                                 )
 
                                 Text(
                                     text = "Автомобилей пока нет",
+
                                     style =
-                                        MaterialTheme.typography.titleLarge,
+                                        MaterialTheme.typography
+                                            .titleLarge,
+
                                     color =
                                         MaterialTheme.colorScheme.onSurface
                                 )
 
                                 Text(
-                                    text = "Нажмите +, чтобы добавить " +
-                                            "первый автомобиль.",
+                                    text = "Нажмите +, чтобы " +
+                                            "добавить первый автомобиль.",
+
                                     color =
                                         MaterialTheme.colorScheme
                                             .onSurfaceVariant
@@ -296,6 +539,7 @@ fun CarListScreen(
 
                                 Button(
                                     onClick = {
+
                                         showAddForm = true
                                     }
                                 ) {
@@ -308,7 +552,10 @@ fun CarListScreen(
 
                 } else {
 
-                    // Список сохранённых автомобилей.
+                    // ---------------------------------
+                    // Список автомобилей из Room
+                    // ---------------------------------
+
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxSize()
@@ -331,17 +578,25 @@ fun CarListScreen(
                             AutoLogCarItem(
                                 car = car,
 
+                                // Открываем автомобиль.
                                 onOpen = {
+
                                     selectedCarId = car.id
+
                                     showRefuelings = false
                                     showMaintenance = false
+                                    showReminders = false
                                 },
 
+                                // Редактируем автомобиль.
                                 onEdit = {
+
                                     editingCar = car
                                 },
 
+                                // Удаляем автомобиль.
                                 onDelete = {
+
                                     deleteError = ""
                                     deletingCar = car
                                 }
@@ -353,9 +608,10 @@ fun CarListScreen(
         }
     }
 
-    // -------------------------------------------
-    // Добавление автомобиля.
-    // -------------------------------------------
+
+    // -----------------------------------------
+    // Добавление автомобиля
+    // -----------------------------------------
 
     if (showAddForm) {
 
@@ -364,7 +620,7 @@ fun CarListScreen(
 
             onSave = { car ->
 
-                // Существующая логика сохранения.
+                // Сохранение через ViewModel.
                 viewModel.saveCar(car)
 
                 Toast.makeText(
@@ -375,14 +631,16 @@ fun CarListScreen(
             },
 
             onDismiss = {
+
                 showAddForm = false
             }
         )
     }
 
-    // -------------------------------------------
-    // Редактирование автомобиля.
-    // -------------------------------------------
+
+    // -----------------------------------------
+    // Редактирование автомобиля
+    // -----------------------------------------
 
     editingCar?.let { car ->
 
@@ -392,6 +650,7 @@ fun CarListScreen(
 
             onSave = { updatedCar ->
 
+                // Сохранение через ViewModel.
                 viewModel.saveCar(updatedCar)
 
                 Toast.makeText(
@@ -402,27 +661,32 @@ fun CarListScreen(
             },
 
             onDismiss = {
+
                 editingCar = null
             }
         )
     }
 
-    // -------------------------------------------
-    // Подтверждение удаления автомобиля.
-    // -------------------------------------------
+
+    // -----------------------------------------
+    // Удаление автомобиля
+    // -----------------------------------------
 
     deletingCar?.let { car ->
 
         AlertDialog(
 
             onDismissRequest = {
+
                 if (!isDeleting) {
+
                     deletingCar = null
                     deleteError = ""
                 }
             },
 
             title = {
+
                 Text("Удаление автомобиля")
             },
 
@@ -440,17 +704,21 @@ fun CarListScreen(
                     )
 
                     Text(
-                        text = "Все связанные заправки " +
-                                "и записи обслуживания " +
-                                "также будут удалены.",
+                        text = "Все связанные с автомобилем " +
+                                "заправки, записи обслуживания " +
+                                "и напоминания также будут удалены.",
+
                         color = MaterialTheme.colorScheme.error,
+
                         style = MaterialTheme.typography.bodySmall
                     )
 
                     Text(
                         text = "Это действие нельзя отменить.",
+
                         color =
                             MaterialTheme.colorScheme.onSurfaceVariant,
+
                         style = MaterialTheme.typography.bodySmall
                     )
 
@@ -472,6 +740,7 @@ fun CarListScreen(
                     colors = ButtonDefaults.buttonColors(
                         containerColor =
                             MaterialTheme.colorScheme.error,
+
                         contentColor =
                             MaterialTheme.colorScheme.onError
                     ),
@@ -487,16 +756,16 @@ fun CarListScreen(
 
                                 try {
 
-                                    // Ждём завершения удаления.
+                                    // Удаляем автомобиль
+                                    // и ожидаем результат Room.
                                     viewModel.deleteCarAwait(car)
 
-                                    // Если удалён открытый автомобиль,
-                                    // возвращаемся к общему списку.
+                                    // Если открыт удалённый
+                                    // автомобиль, закрываем
+                                    // все связанные экраны.
                                     if (selectedCarId == car.id) {
 
-                                        selectedCarId = null
-                                        showRefuelings = false
-                                        showMaintenance = false
+                                        closeCarDetails()
                                     }
 
                                     deletingCar = null
@@ -539,6 +808,7 @@ fun CarListScreen(
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
                             strokeWidth = 2.dp,
+
                             color =
                                 MaterialTheme.colorScheme.onError
                         )
@@ -556,6 +826,7 @@ fun CarListScreen(
                     enabled = !isDeleting,
 
                     onClick = {
+
                         deletingCar = null
                         deleteError = ""
                     }
@@ -565,14 +836,16 @@ fun CarListScreen(
                 }
             },
 
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor =
+                MaterialTheme.colorScheme.surface
         )
     }
 }
 
-// -------------------------------------------
-// Карточка автомобиля в общем списке.
-// -------------------------------------------
+
+// -----------------------------------------
+// Карточка автомобиля в общем списке
+// -----------------------------------------
 
 @Composable
 private fun AutoLogCarItem(
@@ -595,20 +868,25 @@ private fun AutoLogCarItem(
         Column(
             modifier = Modifier.padding(16.dp),
 
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement =
+                Arrangement.spacedBy(12.dp)
         ) {
 
-            // Название автомобиля.
             Text(
                 text = "🚗 ${car.brand} ${car.model}",
+
                 style = MaterialTheme.typography.titleLarge,
+
                 fontWeight = FontWeight.Bold,
+
                 color = MaterialTheme.colorScheme.primary
             )
 
             Text(
                 text = car.licensePlate,
+
                 style = MaterialTheme.typography.titleMedium,
+
                 color = MaterialTheme.colorScheme.onSurface
             )
 
@@ -631,7 +909,7 @@ private fun AutoLogCarItem(
 
             HorizontalDivider()
 
-            // Открыть подробную карточку.
+            // Открываем подробную карточку.
             Button(
                 onClick = onOpen,
                 modifier = Modifier.fillMaxWidth()
@@ -640,9 +918,10 @@ private fun AutoLogCarItem(
                 Text("Открыть автомобиль")
             }
 
-            // Редактирование и удаление.
+            // Управление автомобилем.
             Row(
                 modifier = Modifier.fillMaxWidth(),
+
                 horizontalArrangement =
                     Arrangement.spacedBy(8.dp)
             ) {
@@ -670,9 +949,10 @@ private fun AutoLogCarItem(
     }
 }
 
-// -------------------------------------------
-// Строка характеристик автомобиля.
-// -------------------------------------------
+
+// -----------------------------------------
+// Строка характеристик автомобиля
+// -----------------------------------------
 
 @Composable
 private fun AutoLogCarInfoRow(
@@ -682,18 +962,25 @@ private fun AutoLogCarInfoRow(
 
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+
+        horizontalArrangement =
+            Arrangement.SpaceBetween,
+
         verticalAlignment = Alignment.CenterVertically
     ) {
 
         Text(
             text = label,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+
+            color =
+                MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         Text(
             text = value,
+
             fontWeight = FontWeight.Medium,
+
             color = MaterialTheme.colorScheme.onSurface
         )
     }

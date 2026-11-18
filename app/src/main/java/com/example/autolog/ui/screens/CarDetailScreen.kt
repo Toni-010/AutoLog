@@ -38,7 +38,8 @@ fun CarDetailScreen(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onRefuelings: () -> Unit,
-    onMaintenance: () -> Unit
+    onMaintenance: () -> Unit,
+    onReminders: () -> Unit
 ) {
 
     Scaffold(
@@ -177,6 +178,21 @@ fun CarDetailScreen(
                 ) {
                     Text("🔧 История обслуживания")
                 }
+
+
+                // Переход к напоминаниям автомобиля
+                Button(
+                    onClick = onReminders,
+                    modifier = Modifier.fillMaxWidth(),
+
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    )
+                ) {
+                    Text("🔔 Напоминания")
+                }
+
 
                 // Редактирование и удаление автомобиля
                 Row(
