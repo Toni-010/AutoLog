@@ -57,17 +57,15 @@ fun CarListScreen(
     val scope = rememberCoroutineScope()
 
     // -----------------------------------------
-    // НОВОЕ: счётчик напоминаний
+    // База данных и счётчик напоминаний
     // -----------------------------------------
 
-    // Получаем существующую базу данных.
     val database = remember(context) {
         AutoLogDatabase.getDatabase(
             context.applicationContext
         )
     }
 
-    // Подписываемся на все напоминания из Room.
     val allRemindersFlow = remember(database) {
         database.reminderDao().getAllReminders()
     }
@@ -77,13 +75,6 @@ fun CarListScreen(
             initialValue = emptyList()
         )
 
-    // Считаем только те напоминания,
-    // которые требуют выполнения.
-    //
-    // ACTIVE не считаем, потому что их
-    // срок ещё не наступил.
-    //
-    // COMPLETED также не считаем.
     val dueRemindersCount = allReminders.count {
         it.status == ReminderRepository.STATUS_DUE
     }
@@ -99,18 +90,14 @@ fun CarListScreen(
         ) { granted ->
 
             if (granted) {
-
                 ReminderScheduler.checkNow(context)
             }
         }
 
-    // Регистрируем периодическую проверку.
     LaunchedEffect(context) {
 
         ReminderScheduler.schedulePeriodic(context)
 
-        // На Android 13 и новее запрашиваем
-        // разрешение на уведомления.
         if (
             Build.VERSION.SDK_INT >=
             Build.VERSION_CODES.TIRAMISU
@@ -141,7 +128,6 @@ fun CarListScreen(
                 _, event ->
 
             if (event == Lifecycle.Event.ON_RESUME) {
-
                 ReminderScheduler.checkNow(context)
             }
         }
@@ -164,7 +150,6 @@ fun CarListScreen(
     LaunchedEffect(mileageSnapshot) {
 
         if (cars.isNotEmpty()) {
-
             ReminderScheduler.checkNow(context)
         }
     }
@@ -177,7 +162,6 @@ fun CarListScreen(
         mutableStateOf<Long?>(null)
     }
 
-    // Всегда берём актуальный автомобиль из Room.
     val selectedCar = cars.find { car ->
         car.id == selectedCarId
     }
@@ -194,13 +178,16 @@ fun CarListScreen(
         mutableStateOf(false)
     }
 
-    // Общий список напоминаний всех автомобилей.
     var showAllReminders by remember {
         mutableStateOf(false)
     }
 
-    // Открыт ли экран статистики.
     var showStatistics by remember {
+        mutableStateOf(false)
+    }
+
+    // НОВОЕ: состояние экрана экспорта.
+    var showExport by remember {
         mutableStateOf(false)
     }
 
@@ -241,6 +228,7 @@ fun CarListScreen(
         showReminders = false
         showAllReminders = false
         showStatistics = false
+        showExport = false
     }
 
     // -----------------------------------------
@@ -254,6 +242,8 @@ fun CarListScreen(
                     !showMaintenance &&
                     !showReminders &&
                     !showAllReminders &&
+                    !showStatistics &&
+                    !showExport &&
                     !showAddForm &&
                     editingCar == null &&
                     deletingCar == null
@@ -262,32 +252,49 @@ fun CarListScreen(
         closeCarDetails()
     }
 
+    // НОВОЕ: возврат с экрана экспорта.
+    BackHandler(enabled = showExport) {
+        showExport = false
+    }
+
     // -----------------------------------------
     // Выбор экрана
     // -----------------------------------------
 
     when {
 
+        // -------------------------------------
+        // НОВОЕ: экран экспорта CSV
+        // -------------------------------------
 
-        // -----------------------------------------
+        showExport -> {
+
+            ExportRoute(
+                cars = cars,
+                database = database,
+                onBack = {
+                    showExport = false
+                }
+            )
+        }
+
+        // -------------------------------------
         // Экран статистики
-        // -----------------------------------------
+        // -------------------------------------
 
         showStatistics -> {
 
             StatisticsRoute(
                 cars = cars,
-
                 onBack = {
                     showStatistics = false
                 }
             )
         }
 
-
-        // ---------------------------------
+        // -------------------------------------
         // Общий список всех напоминаний
-        // ---------------------------------
+        // -------------------------------------
 
         showAllReminders -> {
 
@@ -300,23 +307,21 @@ fun CarListScreen(
 
                 onOpenCar = { carId ->
 
-                    // Переходим к напоминаниям
-                    // выбранного автомобиля.
                     selectedCarId = carId
 
                     showReminders = true
-
                     showRefuelings = false
                     showMaintenance = false
                     showAllReminders = false
                     showStatistics = false
+                    showExport = false
                 }
             )
         }
 
-        // ---------------------------------
+        // -------------------------------------
         // Напоминания одного автомобиля
-        // ---------------------------------
+        // -------------------------------------
 
         selectedCar != null && showReminders -> {
 
@@ -329,9 +334,9 @@ fun CarListScreen(
             )
         }
 
-        // ---------------------------------
+        // -------------------------------------
         // История обслуживания
-        // ---------------------------------
+        // -------------------------------------
 
         selectedCar != null && showMaintenance -> {
 
@@ -344,9 +349,9 @@ fun CarListScreen(
             )
         }
 
-        // ---------------------------------
+        // -------------------------------------
         // История заправок
-        // ---------------------------------
+        // -------------------------------------
 
         selectedCar != null && showRefuelings -> {
 
@@ -359,9 +364,9 @@ fun CarListScreen(
             )
         }
 
-        // ---------------------------------
+        // -------------------------------------
         // Карточка автомобиля
-        // ---------------------------------
+        // -------------------------------------
 
         selectedCar != null -> {
 
@@ -407,9 +412,9 @@ fun CarListScreen(
             )
         }
 
-        // ---------------------------------
+        // -------------------------------------
         // Главный экран автомобилей
-        // ---------------------------------
+        // -------------------------------------
 
         else -> {
 
@@ -440,20 +445,22 @@ fun CarListScreen(
                         Text(
                             text = "Выберите автомобиль " +
                                     "или добавьте новый",
-                            style = MaterialTheme.typography.bodyMedium,
+                            style =
+                                MaterialTheme.typography.bodyMedium,
                             color =
                                 MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
                         Text(
                             text = "Автомобилей: ${cars.size} / 10",
-                            style = MaterialTheme.typography.bodySmall,
+                            style =
+                                MaterialTheme.typography.bodySmall,
                             color =
                                 MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
                         // ---------------------------------
-                        // НОВОЕ: кнопка со счётчиком
+                        // Кнопка всех напоминаний
                         // ---------------------------------
 
                         OutlinedButton(
@@ -486,8 +493,6 @@ fun CarListScreen(
                                     modifier = Modifier.weight(1f)
                                 )
 
-                                // Показываем счётчик, только
-                                // если есть задачи к выполнению.
                                 if (dueRemindersCount > 0) {
 
                                     Badge(
@@ -507,8 +512,10 @@ fun CarListScreen(
                             }
                         }
 
+                        // ---------------------------------
+                        // Кнопка статистики
+                        // ---------------------------------
 
-                        // Кнопка перехода к статистике.
                         OutlinedButton(
                             onClick = {
                                 showStatistics = true
@@ -516,16 +523,41 @@ fun CarListScreen(
 
                             modifier = Modifier.fillMaxWidth(),
 
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.primary
-                            )
+                            colors =
+                                ButtonDefaults.outlinedButtonColors(
+                                    contentColor =
+                                        MaterialTheme.colorScheme.primary
+                                )
                         ) {
 
                             Text("📊 Статистика")
                         }
 
+                        // ---------------------------------
+                        // НОВОЕ: кнопка экспорта данных
+                        // ---------------------------------
 
-                        // Дополнительная подсказка.
+                        OutlinedButton(
+                            onClick = {
+                                showExport = true
+                            },
+
+                            modifier = Modifier.fillMaxWidth(),
+
+                            colors =
+                                ButtonDefaults.outlinedButtonColors(
+                                    contentColor =
+                                        MaterialTheme.colorScheme.primary
+                                )
+                        ) {
+
+                            Text("📁 Экспорт данных")
+                        }
+
+                        // ---------------------------------
+                        // Подсказка по напоминаниям
+                        // ---------------------------------
+
                         if (dueRemindersCount > 0) {
 
                             Text(
@@ -573,7 +605,7 @@ fun CarListScreen(
                 if (cars.isEmpty()) {
 
                     // ---------------------------------
-                    // Пустой список
+                    // Пустой список автомобилей
                     // ---------------------------------
 
                     Box(
@@ -676,6 +708,8 @@ fun CarListScreen(
                                     showMaintenance = false
                                     showReminders = false
                                     showAllReminders = false
+                                    showStatistics = false
+                                    showExport = false
                                 },
 
                                 onEdit = {
