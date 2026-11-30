@@ -46,19 +46,15 @@ fun CarListScreen(
     viewModel: CarViewModel
 ) {
 
-    // -----------------------------------------
-    // Данные и контекст
-    // -----------------------------------------
+    // ========================================
+    // Данные
+    // ========================================
 
     val cars by viewModel.cars.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-
-    // -----------------------------------------
-    // База данных и счётчик напоминаний
-    // -----------------------------------------
 
     val database = remember(context) {
         AutoLogDatabase.getDatabase(
@@ -79,14 +75,13 @@ fun CarListScreen(
         it.status == ReminderRepository.STATUS_DUE
     }
 
-    // -----------------------------------------
-    // Разрешение на уведомления Android
-    // -----------------------------------------
+    // ========================================
+    // Разрешения на уведомления
+    // ========================================
 
     val notificationPermissionLauncher =
         rememberLauncherForActivityResult(
-            contract =
-                ActivityResultContracts.RequestPermission()
+            contract = ActivityResultContracts.RequestPermission()
         ) { granted ->
 
             if (granted) {
@@ -118,9 +113,9 @@ fun CarListScreen(
         }
     }
 
-    // -----------------------------------------
-    // Проверка при возвращении в AutoLog
-    // -----------------------------------------
+    // ========================================
+    // Проверка напоминаний при возврате
+    // ========================================
 
     DisposableEffect(lifecycleOwner, context) {
 
@@ -139,12 +134,12 @@ fun CarListScreen(
         }
     }
 
-    // -----------------------------------------
-    // Проверка при изменении пробега
-    // -----------------------------------------
+    // ========================================
+    // Проверка напоминаний при смене пробега
+    // ========================================
 
-    val mileageSnapshot = cars.map { car ->
-        car.id to car.mileage
+    val mileageSnapshot = cars.map {
+        it.id to it.mileage
     }
 
     LaunchedEffect(mileageSnapshot) {
@@ -154,16 +149,16 @@ fun CarListScreen(
         }
     }
 
-    // -----------------------------------------
+    // ========================================
     // Состояния навигации
-    // -----------------------------------------
+    // ========================================
 
     var selectedCarId by remember {
         mutableStateOf<Long?>(null)
     }
 
-    val selectedCar = cars.find { car ->
-        car.id == selectedCarId
+    val selectedCar = cars.find {
+        it.id == selectedCarId
     }
 
     var showRefuelings by remember {
@@ -186,14 +181,18 @@ fun CarListScreen(
         mutableStateOf(false)
     }
 
-    // НОВОЕ: состояние экрана экспорта.
     var showExport by remember {
         mutableStateOf(false)
     }
 
-    // -----------------------------------------
-    // Состояния форм автомобиля
-    // -----------------------------------------
+    // НОВОЕ: экран карты 2ГИС.
+    var showMap by remember {
+        mutableStateOf(false)
+    }
+
+    // ========================================
+    // Состояния форм
+    // ========================================
 
     var showAddForm by remember {
         mutableStateOf(false)
@@ -215,9 +214,9 @@ fun CarListScreen(
         mutableStateOf("")
     }
 
-    // -----------------------------------------
+    // ========================================
     // Закрытие карточки автомобиля
-    // -----------------------------------------
+    // ========================================
 
     fun closeCarDetails() {
 
@@ -229,11 +228,12 @@ fun CarListScreen(
         showAllReminders = false
         showStatistics = false
         showExport = false
+        showMap = false
     }
 
-    // -----------------------------------------
+    // ========================================
     // Системная кнопка "Назад"
-    // -----------------------------------------
+    // ========================================
 
     BackHandler(
         enabled =
@@ -244,28 +244,46 @@ fun CarListScreen(
                     !showAllReminders &&
                     !showStatistics &&
                     !showExport &&
+                    !showMap &&
                     !showAddForm &&
                     editingCar == null &&
                     deletingCar == null
     ) {
-
         closeCarDetails()
     }
 
-    // НОВОЕ: возврат с экрана экспорта.
+    // Возврат с экспорта.
     BackHandler(enabled = showExport) {
         showExport = false
     }
 
-    // -----------------------------------------
-    // Выбор экрана
-    // -----------------------------------------
+    // НОВОЕ: возврат с карты.
+    BackHandler(enabled = showMap) {
+        showMap = false
+    }
+
+    // ========================================
+    // Отображение экранов
+    // ========================================
 
     when {
 
-        // -------------------------------------
-        // НОВОЕ: экран экспорта CSV
-        // -------------------------------------
+        // ------------------------------------
+        // НОВОЕ: Карты АЗС и СТО
+        // ------------------------------------
+
+        showMap -> {
+
+            MapScreen(
+                onBack = {
+                    showMap = false
+                }
+            )
+        }
+
+        // ------------------------------------
+        // Экспорт данных
+        // ------------------------------------
 
         showExport -> {
 
@@ -278,9 +296,9 @@ fun CarListScreen(
             )
         }
 
-        // -------------------------------------
-        // Экран статистики
-        // -------------------------------------
+        // ------------------------------------
+        // Статистика
+        // ------------------------------------
 
         showStatistics -> {
 
@@ -292,9 +310,9 @@ fun CarListScreen(
             )
         }
 
-        // -------------------------------------
-        // Общий список всех напоминаний
-        // -------------------------------------
+        // ------------------------------------
+        // Все напоминания
+        // ------------------------------------
 
         showAllReminders -> {
 
@@ -315,13 +333,14 @@ fun CarListScreen(
                     showAllReminders = false
                     showStatistics = false
                     showExport = false
+                    showMap = false
                 }
             )
         }
 
-        // -------------------------------------
-        // Напоминания одного автомобиля
-        // -------------------------------------
+        // ------------------------------------
+        // Напоминания автомобиля
+        // ------------------------------------
 
         selectedCar != null && showReminders -> {
 
@@ -334,9 +353,9 @@ fun CarListScreen(
             )
         }
 
-        // -------------------------------------
-        // История обслуживания
-        // -------------------------------------
+        // ------------------------------------
+        // История ТО и ремонтов
+        // ------------------------------------
 
         selectedCar != null && showMaintenance -> {
 
@@ -349,9 +368,9 @@ fun CarListScreen(
             )
         }
 
-        // -------------------------------------
+        // ------------------------------------
         // История заправок
-        // -------------------------------------
+        // ------------------------------------
 
         selectedCar != null && showRefuelings -> {
 
@@ -364,9 +383,9 @@ fun CarListScreen(
             )
         }
 
-        // -------------------------------------
+        // ------------------------------------
         // Карточка автомобиля
-        // -------------------------------------
+        // ------------------------------------
 
         selectedCar != null -> {
 
@@ -412,9 +431,9 @@ fun CarListScreen(
             )
         }
 
-        // -------------------------------------
-        // Главный экран автомобилей
-        // -------------------------------------
+        // ------------------------------------
+        // Главный экран AutoLog
+        // ------------------------------------
 
         else -> {
 
@@ -436,40 +455,35 @@ fun CarListScreen(
 
                         Text(
                             text = "Мои автомобили",
-                            style =
-                                MaterialTheme.typography.headlineMedium,
+                            style = MaterialTheme.typography
+                                .headlineMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary
                         )
 
                         Text(
-                            text = "Выберите автомобиль " +
-                                    "или добавьте новый",
-                            style =
-                                MaterialTheme.typography.bodyMedium,
-                            color =
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "Выберите автомобиль или добавьте новый",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant
                         )
 
                         Text(
                             text = "Автомобилей: ${cars.size} / 10",
-                            style =
-                                MaterialTheme.typography.bodySmall,
-                            color =
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant
                         )
 
-                        // ---------------------------------
-                        // Кнопка всех напоминаний
-                        // ---------------------------------
+                        // ----------------------------
+                        // Все напоминания
+                        // ----------------------------
 
                         OutlinedButton(
                             onClick = {
                                 showAllReminders = true
                             },
-
                             modifier = Modifier.fillMaxWidth(),
-
                             colors =
                                 ButtonDefaults.outlinedButtonColors(
                                     contentColor =
@@ -479,9 +493,7 @@ fun CarListScreen(
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-
-                                verticalAlignment =
-                                    Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
 
                                 Text(
@@ -498,31 +510,27 @@ fun CarListScreen(
                                     Badge(
                                         containerColor =
                                             MaterialTheme.colorScheme.error,
-
                                         contentColor =
                                             MaterialTheme.colorScheme.onError
                                     ) {
 
                                         Text(
-                                            text =
-                                                dueRemindersCount.toString()
+                                            dueRemindersCount.toString()
                                         )
                                     }
                                 }
                             }
                         }
 
-                        // ---------------------------------
-                        // Кнопка статистики
-                        // ---------------------------------
+                        // ----------------------------
+                        // Статистика
+                        // ----------------------------
 
                         OutlinedButton(
                             onClick = {
                                 showStatistics = true
                             },
-
                             modifier = Modifier.fillMaxWidth(),
-
                             colors =
                                 ButtonDefaults.outlinedButtonColors(
                                     contentColor =
@@ -533,17 +541,15 @@ fun CarListScreen(
                             Text("📊 Статистика")
                         }
 
-                        // ---------------------------------
-                        // НОВОЕ: кнопка экспорта данных
-                        // ---------------------------------
+                        // ----------------------------
+                        // Экспорт CSV и PDF
+                        // ----------------------------
 
                         OutlinedButton(
                             onClick = {
                                 showExport = true
                             },
-
                             modifier = Modifier.fillMaxWidth(),
-
                             colors =
                                 ButtonDefaults.outlinedButtonColors(
                                     contentColor =
@@ -554,30 +560,44 @@ fun CarListScreen(
                             Text("📁 Экспорт данных")
                         }
 
-                        // ---------------------------------
-                        // Подсказка по напоминаниям
-                        // ---------------------------------
+                        // ----------------------------
+                        // НОВОЕ: Карты 2ГИС
+                        // ----------------------------
+
+                        OutlinedButton(
+                            onClick = {
+                                showMap = true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors =
+                                ButtonDefaults.outlinedButtonColors(
+                                    contentColor =
+                                        MaterialTheme.colorScheme.primary
+                                )
+                        ) {
+
+                            Text("🗺 Карты АЗС и СТО")
+                        }
+
+                        // ----------------------------
+                        // Просроченные напоминания
+                        // ----------------------------
 
                         if (dueRemindersCount > 0) {
 
                             Text(
-                                text =
-                                    "Требуют выполнения: " +
-                                            dueRemindersCount,
-
-                                style =
-                                    MaterialTheme.typography.bodySmall,
-
-                                color =
-                                    MaterialTheme.colorScheme.error
+                                text = "Требуют выполнения: " +
+                                        dueRemindersCount,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error
                             )
                         }
                     }
                 },
 
-                // ---------------------------------
-                // Кнопка добавления автомобиля
-                // ---------------------------------
+                // ----------------------------
+                // Добавление автомобиля
+                // ----------------------------
 
                 floatingActionButton = {
 
@@ -585,17 +605,15 @@ fun CarListScreen(
                         onClick = {
                             showAddForm = true
                         },
-
                         containerColor =
                             MaterialTheme.colorScheme.primary
                     ) {
 
                         Text(
                             text = "+",
-                            style =
-                                MaterialTheme.typography.headlineMedium,
-                            color =
-                                MaterialTheme.colorScheme.onPrimary
+                            style = MaterialTheme.typography
+                                .headlineMedium,
+                            color = MaterialTheme.colorScheme.onPrimary
                         )
                     }
                 }
@@ -604,9 +622,9 @@ fun CarListScreen(
 
                 if (cars.isEmpty()) {
 
-                    // ---------------------------------
+                    // ----------------------------
                     // Пустой список автомобилей
-                    // ---------------------------------
+                    // ----------------------------
 
                     Box(
                         modifier = Modifier
@@ -640,24 +658,21 @@ fun CarListScreen(
 
                                 Text(
                                     text = "🚗",
-                                    style =
-                                        MaterialTheme.typography.displayMedium
+                                    style = MaterialTheme.typography
+                                        .displayMedium
                                 )
 
                                 Text(
                                     text = "Автомобилей пока нет",
-                                    style =
-                                        MaterialTheme.typography.titleLarge,
-                                    color =
-                                        MaterialTheme.colorScheme.onSurface
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
 
                                 Text(
                                     text = "Нажмите +, чтобы добавить " +
                                             "первый автомобиль.",
-                                    color =
-                                        MaterialTheme.colorScheme
-                                            .onSurfaceVariant
+                                    color = MaterialTheme.colorScheme
+                                        .onSurfaceVariant
                                 )
 
                                 Button(
@@ -674,9 +689,9 @@ fun CarListScreen(
 
                 } else {
 
-                    // ---------------------------------
+                    // ----------------------------
                     // Список автомобилей
-                    // ---------------------------------
+                    // ----------------------------
 
                     LazyColumn(
                         modifier = Modifier
@@ -710,6 +725,7 @@ fun CarListScreen(
                                     showAllReminders = false
                                     showStatistics = false
                                     showExport = false
+                                    showMap = false
                                 },
 
                                 onEdit = {
@@ -728,9 +744,9 @@ fun CarListScreen(
         }
     }
 
-    // -----------------------------------------
+    // ========================================
     // Добавление автомобиля
-    // -----------------------------------------
+    // ========================================
 
     if (showAddForm) {
 
@@ -754,9 +770,9 @@ fun CarListScreen(
         )
     }
 
-    // -----------------------------------------
+    // ========================================
     // Редактирование автомобиля
-    // -----------------------------------------
+    // ========================================
 
     editingCar?.let { car ->
 
@@ -781,14 +797,13 @@ fun CarListScreen(
         )
     }
 
-    // -----------------------------------------
+    // ========================================
     // Удаление автомобиля
-    // -----------------------------------------
+    // ========================================
 
     deletingCar?.let { car ->
 
         AlertDialog(
-
             onDismissRequest = {
 
                 if (!isDeleting) {
@@ -824,8 +839,8 @@ fun CarListScreen(
 
                     Text(
                         text = "Это действие нельзя отменить.",
-                        color =
-                            MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme
+                            .onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall
                     )
 
@@ -908,8 +923,7 @@ fun CarListScreen(
                         CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
                             strokeWidth = 2.dp,
-                            color =
-                                MaterialTheme.colorScheme.onError
+                            color = MaterialTheme.colorScheme.onError
                         )
 
                     } else {
@@ -940,9 +954,9 @@ fun CarListScreen(
     }
 }
 
-// -----------------------------------------
-// Карточка автомобиля в общем списке
-// -----------------------------------------
+// ========================================
+// Карточка автомобиля
+// ========================================
 
 @Composable
 private fun AutoLogCarItem(
@@ -1039,9 +1053,9 @@ private fun AutoLogCarItem(
     }
 }
 
-// -----------------------------------------
+// ========================================
 // Строка характеристик автомобиля
-// -----------------------------------------
+// ========================================
 
 @Composable
 private fun AutoLogCarInfoRow(

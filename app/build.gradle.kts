@@ -62,5 +62,8 @@ dependencies {
     implementation("com.patrykandpatrick.vico:compose:2.3.6")
     implementation("com.patrykandpatrick.vico:compose-m3:2.3.6")
 
-
+    // Карты 2ГИС
+    val dgisVersion = "14.0.0"
+    implementation("ru.dgis.sdk:sdk-map:$dgisVersion")
+    implementation("ru.dgis.sdk:compose-map:$dgisVersion")
 }
