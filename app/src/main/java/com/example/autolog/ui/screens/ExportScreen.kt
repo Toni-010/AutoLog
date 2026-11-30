@@ -1,6 +1,8 @@
 
 package com.example.autolog.ui.screens
 
+import android.net.Uri
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 
@@ -23,7 +25,9 @@ import com.example.autolog.data.model.Car
 import com.example.autolog.data.repository.ExportRepository
 
 import com.example.autolog.export.ExportCsvBuilder
+import com.example.autolog.export.PdfReportBuilder
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,13 +35,13 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 /**
- * Тип данных, которые пользователь
- * хочет сохранить в CSV.
+ * Тип данных для экспорта в CSV.
  */
 private enum class CsvExportType(
     val title: String,
     val filePart: String
 ) {
+
     REFUELINGS(
         title = "История заправок",
         filePart = "refuelings"
@@ -57,8 +61,8 @@ private enum class CsvExportType(
 /**
  * Точка входа на экран экспорта.
  *
- * Получаем базу из существующего
- * механизма создания AutoLogDatabase.
+ * Создаём Repository на основе уже
+ * существующей базы AutoLog.
  */
 @Composable
 fun ExportRoute(
@@ -79,7 +83,7 @@ fun ExportRoute(
 }
 
 /**
- * Пользовательский интерфейс экспорта CSV.
+ * Экран экспорта CSV и PDF.
  */
 @Composable
 fun ExportScreen(
@@ -91,22 +95,48 @@ fun ExportScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // null означает "Все автомобили".
+    // -------------------------------------
+    // Выбор автомобиля
+    // -------------------------------------
+
+    // null = все автомобили.
     var selectedCarId by rememberSaveable {
         mutableStateOf<Long?>(null)
     }
 
-    // Выбранный вид экспорта.
+    var carMenuExpanded by remember {
+        mutableStateOf(false)
+    }
+
+    val selectedCar = cars.find {
+        it.id == selectedCarId
+    }
+
+    val selectedCarTitle = when {
+
+        selectedCarId == null ->
+            "Все автомобили"
+
+        selectedCar != null ->
+            "${selectedCar.brand} ${selectedCar.model}"
+
+        else ->
+            "Автомобиль не найден"
+    }
+
+    // -------------------------------------
+    // Выбор типа данных CSV
+    // -------------------------------------
+
     var selectedType by rememberSaveable {
         mutableStateOf(
             CsvExportType.REFUELINGS
         )
     }
 
-    // Состояние выпадающего списка.
-    var carMenuExpanded by remember {
-        mutableStateOf(false)
-    }
+    // -------------------------------------
+    // Состояние экспорта
+    // -------------------------------------
 
     var isBusy by remember {
         mutableStateOf(false)
@@ -116,122 +146,155 @@ fun ExportScreen(
         mutableStateOf<String?>(null)
     }
 
-    // Данные, ожидающие сохранения.
-    var pendingCsvBytes by remember {
+    // Здесь временно храним готовые байты
+    // CSV или PDF перед сохранением.
+    var pendingFileBytes by remember {
         mutableStateOf<ByteArray?>(null)
     }
 
-    val selectedCar = cars.find {
-        it.id == selectedCarId
-    }
-
-    val selectedCarTitle = if (
-        selectedCarId == null
-    ) {
-        "Все автомобили"
-    } else if (selectedCar != null) {
-        "${selectedCar.brand} ${selectedCar.model}"
-    } else {
-        "Автомобиль не найден"
+    var pendingFormat by remember {
+        mutableStateOf("")
     }
 
     /**
-     * Окно Android для выбора места
-     * сохранения CSV-файла.
+     * Записывает подготовленный файл по URI,
+     * полученному из системного окна Android.
      */
-    val saveCsvLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument(
-            "text/csv"
-        )
-    ) { uri ->
-
-        val bytes = pendingCsvBytes
+    fun savePreparedFile(uri: Uri?) {
 
         if (uri == null) {
-            // Пользователь отменил выбор файла.
-            pendingCsvBytes = null
-            isBusy = false
-            statusMessage = "Сохранение отменено."
 
-        } else if (bytes == null) {
+            pendingFileBytes = null
+            pendingFormat = ""
+            isBusy = false
+
+            statusMessage = "Сохранение отменено."
+            return
+        }
+
+        val bytes = pendingFileBytes
+        val format = pendingFormat
+
+        if (bytes == null) {
+
             isBusy = false
             statusMessage =
-                "Нет подготовленных данных для сохранения."
+                "Нет подготовленного файла для сохранения."
+            return
+        }
 
-        } else {
+        scope.launch {
 
-            scope.launch {
-                try {
+            try {
 
-                    withContext(Dispatchers.IO) {
+                withContext(Dispatchers.IO) {
 
-                        val outputStream =
-                            context.contentResolver
-                                .openOutputStream(uri, "w")
-                                ?: error(
-                                    "Не удалось открыть файл"
-                                )
+                    val stream =
+                        context.contentResolver
+                            .openOutputStream(uri, "w")
+                            ?: error(
+                                "Не удалось открыть файл"
+                            )
 
-                        outputStream.use { stream ->
-                            stream.write(bytes)
-                            stream.flush()
-                        }
+                    stream.use { output ->
+
+                        output.write(bytes)
+                        output.flush()
                     }
-
-                    statusMessage =
-                        "CSV-файл успешно сохранён."
-
-                } catch (e: Exception) {
-
-                    statusMessage =
-                        "Ошибка сохранения: " +
-                                (e.message ?: "Неизвестная ошибка")
-
-                } finally {
-
-                    pendingCsvBytes = null
-                    isBusy = false
                 }
+
+                statusMessage =
+                    "$format-файл успешно сохранён."
+
+            } catch (e: CancellationException) {
+
+                throw e
+
+            } catch (e: Exception) {
+
+                statusMessage =
+                    "Ошибка сохранения $format: " +
+                            (e.message ?: "Неизвестная ошибка")
+
+            } finally {
+
+                pendingFileBytes = null
+                pendingFormat = ""
+                isBusy = false
             }
         }
     }
 
-    /**
-     * Начинает экспорт выбранного раздела.
-     */
-    fun startExport() {
+    // -------------------------------------
+    // Системный диалог сохранения CSV
+    // -------------------------------------
+
+    val saveCsvLauncher =
+        rememberLauncherForActivityResult(
+            contract =
+                ActivityResultContracts.CreateDocument(
+                    "text/csv"
+                )
+        ) { uri ->
+
+            savePreparedFile(uri)
+        }
+
+    // -------------------------------------
+    // НОВОЕ: сохранение PDF
+    // -------------------------------------
+
+    val savePdfLauncher =
+        rememberLauncherForActivityResult(
+            contract =
+                ActivityResultContracts.CreateDocument(
+                    "application/pdf"
+                )
+        ) { uri ->
+
+            savePreparedFile(uri)
+        }
+
+    // -------------------------------------
+    // Запуск экспорта CSV
+    // -------------------------------------
+
+    fun startCsvExport() {
 
         if (isBusy) return
 
-        // Защита от случая, когда машина
-        // была удалена после выбора.
         if (
             selectedCarId != null &&
             selectedCar == null
         ) {
+
             statusMessage =
-                "Выбранный автомобиль больше не существует."
+                "Выбранный автомобиль не найден."
             return
         }
 
         isBusy = true
         statusMessage = null
 
+        // Запоминаем выбор до начала
+        // асинхронной операции.
+        val carId = selectedCarId
+        val csvType = selectedType
+
         scope.launch {
 
             try {
 
-                // Получаем записи из Room
-                // и формируем CSV вне главного потока.
                 val bytes = withContext(
                     Dispatchers.IO
                 ) {
 
-                    val data = repository.loadExportData(
-                        carId = selectedCarId
-                    )
+                    val data =
+                        repository.loadExportData(
+                            carId = carId
+                        )
 
-                    when (selectedType) {
+                    when (csvType) {
 
                         CsvExportType.REFUELINGS ->
                             ExportCsvBuilder
@@ -247,43 +310,128 @@ fun ExportScreen(
                     }
                 }
 
-                pendingCsvBytes = bytes
+                pendingFileBytes = bytes
+                pendingFormat = "CSV"
 
-                // Формируем имя файла.
-                val date = LocalDate.now()
-
-                val carPart =
-                    selectedCarId?.let {
-                        "car_${it}"
-                    } ?: "all_cars"
+                val carPart = carId?.let {
+                    "car_$it"
+                } ?: "all_cars"
 
                 val fileName =
-                    "autolog_${selectedType.filePart}_" +
-                            "${carPart}_${date}.csv"
+                    "autolog_${csvType.filePart}_" +
+                            "${carPart}_${LocalDate.now()}.csv"
 
-                // Открываем системный диалог.
                 saveCsvLauncher.launch(fileName)
+
+            } catch (e: CancellationException) {
+
+                throw e
 
             } catch (e: Exception) {
 
-                pendingCsvBytes = null
+                pendingFileBytes = null
+                pendingFormat = ""
                 isBusy = false
 
                 statusMessage =
-                    "Ошибка экспорта: " +
+                    "Ошибка экспорта CSV: " +
                             (e.message ?: "Неизвестная ошибка")
             }
         }
     }
 
-    // -----------------------------------
-    // Интерфейс экрана
-    // -----------------------------------
+    // -------------------------------------
+    // НОВОЕ: запуск экспорта PDF
+    // -------------------------------------
+
+    fun startPdfExport() {
+
+        if (isBusy) return
+
+        if (
+            selectedCarId != null &&
+            selectedCar == null
+        ) {
+
+            statusMessage =
+                "Выбранный автомобиль не найден."
+            return
+        }
+
+        isBusy = true
+        statusMessage = null
+
+        val carId = selectedCarId
+
+        // Копируем список автомобилей
+        // для текущего отчёта.
+        val carsSnapshot = cars.toList()
+
+        scope.launch {
+
+            try {
+
+                // Получаем реальные записи из Room
+                // и создаём PDF вне UI-потока.
+                val bytes = withContext(
+                    Dispatchers.IO
+                ) {
+
+                    val data =
+                        repository.loadExportData(
+                            carId = carId
+                        )
+
+                    PdfReportBuilder.build(
+                        data = data,
+                        cars = carsSnapshot
+                    )
+                }
+
+                pendingFileBytes = bytes
+                pendingFormat = "PDF"
+
+                val carPart = carId?.let {
+                    "car_$it"
+                } ?: "all_cars"
+
+                val fileName =
+                    "autolog_report_${carPart}_" +
+                            "${LocalDate.now()}.pdf"
+
+                // Android предложит выбрать папку
+                // и имя PDF-файла.
+                savePdfLauncher.launch(fileName)
+
+            } catch (e: CancellationException) {
+
+                throw e
+
+            } catch (e: Exception) {
+
+                pendingFileBytes = null
+                pendingFormat = ""
+                isBusy = false
+
+                statusMessage =
+                    "Ошибка экспорта PDF: " +
+                            (e.message ?: "Неизвестная ошибка")
+            }
+        }
+    }
+
+    // -------------------------------------
+    // Интерфейс
+    // -------------------------------------
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(
+                rememberScrollState()
+            )
             .padding(16.dp),
 
         verticalArrangement =
@@ -295,26 +443,27 @@ fun ExportScreen(
             onClick = onBack,
             enabled = !isBusy
         ) {
+
             Text("← Назад")
         }
 
         Text(
             text = "Экспорт данных",
-            style = MaterialTheme.typography
-                .headlineMedium
+            style =
+                MaterialTheme.typography.headlineMedium
         )
 
         Text(
-            text = "Выберите автомобиль и данные, " +
-                    "которые хотите сохранить.",
+            text = "Сохраните данные AutoLog " +
+                    "в CSV или сформируйте PDF-отчёт.",
             style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme
-                .onSurfaceVariant
+            color =
+                MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        // -----------------------------------
+        // ---------------------------------
         // Выбор автомобиля
-        // -----------------------------------
+        // ---------------------------------
 
         Text(
             text = "Автомобиль",
@@ -329,16 +478,24 @@ fun ExportScreen(
                 onClick = {
                     carMenuExpanded = true
                 },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !isBusy
+
+                enabled = !isBusy,
+
+                modifier = Modifier.fillMaxWidth()
             ) {
+
                 Text(selectedCarTitle)
-                Spacer(Modifier.weight(1f))
+
+                Spacer(
+                    modifier = Modifier.weight(1f)
+                )
+
                 Text("▼")
             }
 
             DropdownMenu(
                 expanded = carMenuExpanded,
+
                 onDismissRequest = {
                     carMenuExpanded = false
                 }
@@ -348,6 +505,7 @@ fun ExportScreen(
                     text = {
                         Text("Все автомобили")
                     },
+
                     onClick = {
                         selectedCarId = null
                         carMenuExpanded = false
@@ -358,10 +516,13 @@ fun ExportScreen(
 
                     DropdownMenuItem(
                         text = {
+
                             Text(
-                                "${car.brand} ${car.model}"
+                                "${car.brand} ${car.model} " +
+                                        "(${car.licensePlate})"
                             )
                         },
+
                         onClick = {
                             selectedCarId = car.id
                             carMenuExpanded = false
@@ -373,82 +534,129 @@ fun ExportScreen(
 
         HorizontalDivider()
 
-        // -----------------------------------
-        // Выбор вида данных
-        // -----------------------------------
+        // ---------------------------------
+        // Раздел экспорта CSV
+        // ---------------------------------
 
         Text(
-            text = "Что экспортировать?",
-            style = MaterialTheme.typography.titleMedium
+            text = "Экспорт CSV",
+            style = MaterialTheme.typography.titleLarge
+        )
+
+        Text(
+            text = "Выберите данные для экспорта " +
+                    "в Excel или другую программу.",
+            style = MaterialTheme.typography.bodySmall,
+            color =
+                MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         CsvExportType.entries.forEach { type ->
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+
+                verticalAlignment =
+                    Alignment.CenterVertically
             ) {
 
                 RadioButton(
                     selected = selectedType == type,
+
                     onClick = {
                         selectedType = type
                     },
+
                     enabled = !isBusy
                 )
 
                 Text(
                     text = type.title,
-                    style = MaterialTheme.typography.bodyLarge
+                    style =
+                        MaterialTheme.typography.bodyLarge
                 )
             }
+        }
+
+        OutlinedButton(
+            onClick = {
+                startCsvExport()
+            },
+
+            enabled = !isBusy,
+
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp)
+        ) {
+
+            Text("📁 Сохранить CSV")
         }
 
         HorizontalDivider()
 
-        // -----------------------------------
-        // Кнопка экспорта
-        // -----------------------------------
+        // ---------------------------------
+        // НОВОЕ: раздел экспорта PDF
+        // ---------------------------------
+
+        Text(
+            text = "Полный PDF-отчёт",
+            style = MaterialTheme.typography.titleLarge
+        )
+
+        Text(
+            text = "Отчёт включает информацию " +
+                    "об автомобилях, сводные расходы, " +
+                    "заправки, ТО и ремонты, " +
+                    "а также напоминания.",
+            style = MaterialTheme.typography.bodyMedium,
+            color =
+                MaterialTheme.colorScheme.onSurfaceVariant
+        )
 
         Button(
             onClick = {
-                startExport()
+                startPdfExport()
             },
+
+            enabled = !isBusy,
+
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp),
-            enabled = !isBusy
+                .height(52.dp)
         ) {
 
-            if (isBusy) {
+            Text("📄 Сохранить PDF")
+        }
+
+        // ---------------------------------
+        // Индикатор подготовки
+        // ---------------------------------
+
+        if (isBusy) {
+
+            Row(
+                verticalAlignment =
+                    Alignment.CenterVertically,
+
+                horizontalArrangement =
+                    Arrangement.spacedBy(12.dp)
+            ) {
 
                 CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(24.dp),
                     strokeWidth = 2.dp
                 )
 
-                Spacer(Modifier.width(10.dp))
-
-                Text("Подготовка / сохранение...")
-
-            } else {
-
-                Text("Сохранить CSV")
+                Text(
+                    "Подготовка или сохранение файла..."
+                )
             }
         }
 
-        Text(
-            text = "Файл сохраняется в формате CSV " +
-                    "с кодировкой UTF-8. " +
-                    "Место сохранения выбирается в Android.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme
-                .onSurfaceVariant
-        )
-
-        // -----------------------------------
-        // Результат операции
-        // -----------------------------------
+        // ---------------------------------
+        // Сообщение о результате
+        // ---------------------------------
 
         statusMessage?.let { message ->
 
@@ -460,5 +668,15 @@ fun ExportScreen(
                 color = MaterialTheme.colorScheme.primary
             )
         }
+
+        Text(
+            text = "Место сохранения выбирается " +
+                    "в системном окне Android. " +
+                    "Для работы не требуется " +
+                    "разрешение на доступ ко всем файлам.",
+            style = MaterialTheme.typography.bodySmall,
+            color =
+                MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
