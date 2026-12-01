@@ -17,6 +17,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
 import ru.dgis.sdk.Context
@@ -28,22 +29,26 @@ import ru.dgis.sdk.directory.SearchManager
 import ru.dgis.sdk.directory.SearchQueryBuilder
 import ru.dgis.sdk.directory.SortingType
 import ru.dgis.sdk.geometry.PointGeometry
-import ru.dgis.sdk.map.Marker
-import ru.dgis.sdk.map.MarkerOptions
 
 import java.util.Locale
+
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
+import kotlin.math.cos
 
 /**
- * Репозиторий поиска организаций AutoLog.
+ * Репозиторий географического поиска AutoLog.
  *
- * Выполняет:
- * - определение города по GPS;
- * - географический поиск через 2ГИС;
- * - получение адресов и координат;
- * - вычисление расстояний;
- * - сортировку по расстоянию;
- * - создание маркеров карты.
+ * Функции:
+ * 1. Определение города по GPS.
+ * 2. Поиск АЗС и автосервисов через 2ГИС.
+ * 3. Расширение области поиска по сетке.
+ * 4. Исключение повторяющихся организаций.
+ * 5. Расчёт расстояний.
+ * 6. Выбор до 10 ближайших из найденных.
+ *
+ * Собственные маркеры не создаются.
  */
 class MapSearchRepository(
     sdkContext: Context,
@@ -64,29 +69,38 @@ class MapSearchRepository(
 
         private const val TAG = "AutoLogMaps"
 
-        // Первый тест географического поиска.
-        // Для поиска от точки используем
-        // радиус не более 2000 метров.
-        private const val SEARCH_RADIUS = 2000f
-
         private const val RESULT_LIMIT = 10
+
+        // Проверенный радиус запроса.
+        private const val QUERY_RADIUS_METERS = 2000f
+
+        // Шаг между центрами запросов.
+        private const val GRID_STEP_METERS = 2000.0
+
+        // 0 — центральная точка.
+        // 1 — сетка 3x3.
+        // 2 — сетка 5x5.
+        private const val MAX_GRID_RING = 2
+
+        // Проверенное значение.
+        private const val PAGE_SIZE = 10
+
+        // Ограничение ожидания одного запроса.
+        private const val QUERY_TIMEOUT_MS = 12000L
     }
 
     /**
-     * Закрытие репозитория.
+     * Отменяет незавершённые операции.
      */
     fun close() {
         scope.cancel()
     }
 
     /**
-     * Поиск организаций рядом с пользователем.
+     * Поиск организаций относительно GPS.
      *
-     * @param latitude широта пользователя
-     * @param longitude долгота пользователя
-     * @param searchText "АЗС" или "Автосервис"
-     * @param onResult найденные организации
-     * @param onError сообщение об ошибке
+     * Обработчики результата вызываются
+     * на главном потоке.
      */
     fun searchNearby(
         latitude: Double,
@@ -97,7 +111,7 @@ class MapSearchRepository(
     ) {
 
         // ====================================
-        // Проверка GPS-координат
+        // Проверяем координаты
         // ====================================
 
         if (
@@ -107,10 +121,7 @@ class MapSearchRepository(
             longitude !in -180.0..180.0
         ) {
 
-            onError(
-                "Некорректные GPS-координаты"
-            )
-
+            onError("Некорректные GPS-координаты")
             return
         }
 
@@ -124,13 +135,8 @@ class MapSearchRepository(
                 )
 
                 // =================================
-                // Определение города по GPS
+                // Определяем город
                 // =================================
-
-                Log.d(
-                    TAG,
-                    "Определяем город по GPS..."
-                )
 
                 val city = withTimeoutOrNull(12000L) {
 
@@ -142,14 +148,8 @@ class MapSearchRepository(
 
                 if (city.isNullOrBlank()) {
 
-                    Log.e(
-                        TAG,
-                        "Не удалось определить город"
-                    )
-
                     onError(
-                        "Не удалось определить город " +
-                                "по GPS."
+                        "Не удалось определить город по GPS"
                     )
 
                     return@launch
@@ -160,148 +160,270 @@ class MapSearchRepository(
                     "Определён город: $city"
                 )
 
-                // =================================
-                // Центр географического поиска
-                // =================================
-
-                val userPoint = GeoPoint(
-                    latitude = latitude,
-                    longitude = longitude
-                )
-
-                val queryText =
-                    "$searchText $city"
+                val queryText = "$searchText $city"
 
                 Log.d(
                     TAG,
-                    "Географический поиск: $queryText"
-                )
-
-                Log.d(
-                    TAG,
-                    "Центр: $latitude, $longitude"
-                )
-
-                Log.d(
-                    TAG,
-                    "Радиус: $SEARCH_RADIUS метров"
+                    "Поиск ближайших: $queryText"
                 )
 
                 // =================================
-                // Формирование запроса 2ГИС
+                // Накопление уникальных организаций
                 // =================================
 
-                val query = SearchQueryBuilder()
-                    .setQueryText(queryText)
-                    .setAllowedResultTypes(
-                        listOf(ObjectType.BRANCH)
-                    )
-                    .setRestrictionGeometry(
-                        PointGeometry(userPoint)
-                    )
-                    .setRadius(
-                        Meter(SEARCH_RADIUS)
-                    )
-                    .setSortingType(
-                        SortingType.BY_DISTANCE
-                    )
-                    .setPageSize(RESULT_LIMIT)
-                    .build()
+                val uniquePlaces =
+                    linkedMapOf<String, MapPlace>()
+
+                var successfulQueries = 0
+
+                var failedQueries = 0
+
+                var stoppedEarly = false
 
                 // =================================
-                // Отправка запроса
+                // Расширяем поиск по кольцам
                 // =================================
 
-                val searchFuture =
-                    searchManager.search(query)
+                for (ring in 0..MAX_GRID_RING) {
 
-                searchFuture.onResult { result ->
+                    Log.d(
+                        TAG,
+                        "Проверяем кольцо сетки: $ring"
+                    )
 
-                    try {
+                    val centers = buildRingCenters(
+                        latitude = latitude,
+                        longitude = longitude,
+                        ring = ring
+                    )
 
-                        val objects =
-                            result.firstPage?.items
-                                ?: emptyList()
+                    var ringHasErrors = false
 
-                        // Преобразуем объекты,
-                        // оставляя только записи
-                        // с доступными координатами.
-                        val places = objects
-                            .mapNotNull { item ->
+                    for (center in centers) {
 
-                                convertToMapPlace(
-                                    item = item,
-                                    userLatitude = latitude,
-                                    userLongitude = longitude
-                                )
+                        try {
+
+                            val objects =
+                                withTimeout(
+                                    QUERY_TIMEOUT_MS
+                                ) {
+
+                                    searchAtPoint(
+                                        queryText = queryText,
+                                        centerLatitude = center.first,
+                                        centerLongitude = center.second
+                                    )
+                                }
+
+                            successfulQueries++
+
+                            // Каждая запись преобразуется
+                            // в MapPlace.
+                            objects.forEach { item ->
+
+                                val place =
+                                    convertToMapPlace(
+                                        item = item,
+                                        userLatitude = latitude,
+                                        userLongitude = longitude
+                                    ) ?: return@forEach
+
+                                // Предпочитаем ID справочника.
+                                // Если ID нет, используем
+                                // данные организации.
+                                val key =
+                                    item.id?.toString()
+                                        ?: (
+                                                "${place.name}|" +
+                                                        "${place.address}|" +
+                                                        "${place.latitude}|" +
+                                                        "${place.longitude}"
+                                                )
+
+                                if (
+                                    !uniquePlaces.containsKey(key)
+                                ) {
+
+                                    uniquePlaces[key] = place
+                                }
                             }
-                            .filter { place ->
 
-                                // Дополнительно
-                                // проверяем расстояние
-                                // на стороне приложения.
-                                place.distanceMeters <=
-                                        SEARCH_RADIUS
-                            }
-                            .sortedBy { place ->
+                        } catch (e: CancellationException) {
 
-                                place.distanceMeters
+                            throw e
+
+                        } catch (e: Exception) {
+
+                            failedQueries++
+
+                            ringHasErrors = true
+
+                            Log.e(
+                                TAG,
+                                "Ошибка центра поиска " +
+                                        "${center.first}, " +
+                                        "${center.second}",
+                                e
+                            )
+                        }
+                    }
+
+                    // =================================
+                    // Проверяем собранные результаты
+                    // =================================
+
+                    val sortedPlaces =
+                        uniquePlaces.values
+                            .sortedBy {
+                                it.distanceMeters
                             }
-                            .take(RESULT_LIMIT)
+
+                    // Приблизительно гарантированная
+                    // геометрическая область покрытия
+                    // при успешных запросах.
+                    val coverageRadius =
+                        if (ring == 0) {
+
+                            QUERY_RADIUS_METERS
+
+                        } else {
+
+                            (
+                                    (2 * ring + 1) *
+                                            GRID_STEP_METERS / 2.0
+                                    ).toFloat()
+                        }
+
+                    Log.d(
+                        TAG,
+                        "Кольцо $ring завершено"
+                    )
+
+                    Log.d(
+                        TAG,
+                        "Уникальных организаций: " +
+                                "${sortedPlaces.size}"
+                    )
+
+                    if (!ringHasErrors && failedQueries == 0) {
 
                         Log.d(
                             TAG,
-                            "Получено объектов: " +
-                                    "${objects.size}"
+                            "Геометрическая область " +
+                                    "покрытия: " +
+                                    "${coverageRadius.toInt()} м"
                         )
+                    }
 
-                        Log.d(
-                            TAG,
-                            "В пределах радиуса: " +
-                                    "${places.size}"
-                        )
+                    // Если десятая найденная
+                    // организация находится внутри
+                    // обследованной области,
+                    // дальше расширяться не требуется.
+                    //
+                    // Важно: это условие не устраняет
+                    // ограничение первой страницы
+                    // поисковых результатов.
+                    if (
+                        failedQueries == 0 &&
+                        sortedPlaces.size >= RESULT_LIMIT
+                    ) {
 
-                        places.forEachIndexed {
-                                index, place ->
+                        val tenthDistance =
+                            sortedPlaces[
+                                RESULT_LIMIT - 1
+                            ].distanceMeters
+
+                        if (
+                            tenthDistance <= coverageRadius
+                        ) {
 
                             Log.d(
                                 TAG,
-                                "${index + 1}. " +
-                                        "${place.name} | " +
-                                        "${place.address} | " +
-                                        "${place.distanceText}"
+                                "Достаточно результатов. " +
+                                        "10-я организация: " +
+                                        "$tenthDistance м"
                             )
+
+                            stoppedEarly = true
+
+                            break
                         }
-
-                        onResult(places)
-
-                    } catch (e: Exception) {
-
-                        Log.e(
-                            TAG,
-                            "Ошибка обработки результатов",
-                            e
-                        )
-
-                        onError(
-                            e.message
-                                ?: "Ошибка обработки поиска"
-                        )
                     }
                 }
 
-                searchFuture.onError { error ->
+                // =================================
+                // Формируем итоговый список
+                // =================================
 
-                    Log.e(
-                        TAG,
-                        "Ошибка географического " +
-                                "поиска: $error"
-                    )
+                if (successfulQueries == 0) {
 
                     onError(
-                        error.toString()
+                        "Не удалось выполнить " +
+                                "географический поиск 2ГИС"
+                    )
+
+                    return@launch
+                }
+
+                val finalPlaces =
+                    uniquePlaces.values
+                        .sortedBy {
+                            it.distanceMeters
+                        }
+                        .take(RESULT_LIMIT)
+
+                Log.d(
+                    TAG,
+                    "=========================="
+                )
+
+                Log.d(
+                    TAG,
+                    "Поиск завершён"
+                )
+
+                Log.d(
+                    TAG,
+                    "Всего уникальных объектов: " +
+                            "${uniquePlaces.size}"
+                )
+
+                Log.d(
+                    TAG,
+                    "Выбрано ближайших: " +
+                            "${finalPlaces.size}"
+                )
+
+                if (failedQueries > 0) {
+
+                    Log.w(
+                        TAG,
+                        "Часть запросов завершилась " +
+                                "ошибкой: $failedQueries"
                     )
                 }
+
+                if (!stoppedEarly) {
+
+                    Log.d(
+                        TAG,
+                        "Достигнут предел области поиска"
+                    )
+                }
+
+                finalPlaces.forEachIndexed {
+                        index, place ->
+
+                    Log.d(
+                        TAG,
+                        "${index + 1}. " +
+                                "${place.name} | " +
+                                "${place.address} | " +
+                                "${place.distanceText}"
+                    )
+                }
+
+                onResult(finalPlaces)
 
             } catch (e: CancellationException) {
 
@@ -311,7 +433,7 @@ class MapSearchRepository(
 
                 Log.e(
                     TAG,
-                    "Ошибка поиска организаций",
+                    "Общая ошибка поиска",
                     e
                 )
 
@@ -323,13 +445,163 @@ class MapSearchRepository(
     }
 
     /**
-     * Определение города по координатам.
+     * Формирование центров одного кольца.
+     */
+    private fun buildRingCenters(
+        latitude: Double,
+        longitude: Double,
+        ring: Int
+    ): List<Pair<Double, Double>> {
+
+        if (ring == 0) {
+
+            return listOf(
+                latitude to longitude
+            )
+        }
+
+        val centers =
+            mutableListOf<Pair<Double, Double>>()
+
+        // Приблизительное количество метров
+        // в одном градусе широты и долготы.
+        val metersPerDegreeLatitude = 111320.0
+
+        val metersPerDegreeLongitude =
+            111320.0 *
+                    cos(Math.toRadians(latitude))
+
+        if (
+            abs(metersPerDegreeLongitude) < 1000.0
+        ) {
+
+            throw IllegalStateException(
+                "Поиск по сетке недоступен " +
+                        "на данной широте"
+            )
+        }
+
+        for (x in -ring..ring) {
+
+            for (y in -ring..ring) {
+
+                // Берём только внешний контур.
+                if (
+                    maxOf(abs(x), abs(y)) != ring
+                ) {
+                    continue
+                }
+
+                val northOffset =
+                    y * GRID_STEP_METERS
+
+                val eastOffset =
+                    x * GRID_STEP_METERS
+
+                val newLatitude =
+                    latitude +
+                            northOffset /
+                            metersPerDegreeLatitude
+
+                val newLongitude =
+                    longitude +
+                            eastOffset /
+                            metersPerDegreeLongitude
+
+                if (
+                    newLatitude in -90.0..90.0 &&
+                    newLongitude in -180.0..180.0
+                ) {
+
+                    centers.add(
+                        newLatitude to newLongitude
+                    )
+                }
+            }
+        }
+
+        return centers
+    }
+
+    /**
+     * Поиск в одной окружности.
      *
-     * Android 13 и новее:
-     * асинхронный Geocoder.
-     *
-     * Android 12 и старше:
-     * Geocoder в IO-потоке.
+     * Используем только первую страницу
+     * и PAGE_SIZE = 10, поскольку именно
+     * такая конфигурация прошла проверку.
+     */
+    private suspend fun searchAtPoint(
+        queryText: String,
+        centerLatitude: Double,
+        centerLongitude: Double
+    ): List<DirectoryObject> {
+
+        val point = GeoPoint(
+            latitude = centerLatitude,
+            longitude = centerLongitude
+        )
+
+        val query = SearchQueryBuilder()
+            .setQueryText(queryText)
+            .setAllowedResultTypes(
+                listOf(ObjectType.BRANCH)
+            )
+            .setRestrictionGeometry(
+                PointGeometry(point)
+            )
+            .setRadius(
+                Meter(QUERY_RADIUS_METERS)
+            )
+            .setSortingType(
+                SortingType.BY_DISTANCE
+            )
+            .setPageSize(PAGE_SIZE)
+            .build()
+
+        val objects =
+            suspendCancellableCoroutine<List<DirectoryObject>> {
+                    continuation ->
+
+                val future =
+                    searchManager.search(query)
+
+                future.onResult { result ->
+
+                    if (continuation.isActive) {
+
+                        continuation.resume(
+                            result.firstPage?.items
+                                ?: emptyList()
+                        )
+                    }
+                }
+
+                future.onError { error ->
+
+                    if (continuation.isActive) {
+
+                        continuation.resumeWithException(
+                            IllegalStateException(
+                                error.toString()
+                            )
+                        )
+                    }
+                }
+            }
+
+        Log.d(
+            TAG,
+            "Центр $centerLatitude, " +
+                    "$centerLongitude: " +
+                    "${objects.size} объектов"
+        )
+
+        return objects
+    }
+
+    /**
+     * Обратное геокодирование:
+     * GPS-координаты -> город.
      */
     private suspend fun resolveCity(
         latitude: Double,
@@ -409,8 +681,6 @@ class MapSearchRepository(
             return null
         }
 
-        // Название города имеет приоритет
-        // перед административным районом.
         return addresses
             .firstNotNullOfOrNull { address ->
 
@@ -418,7 +688,8 @@ class MapSearchRepository(
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
             }
-            ?: addresses.firstNotNullOfOrNull { address ->
+            ?: addresses.firstNotNullOfOrNull {
+                    address ->
 
                 address.subAdminArea
                     ?.trim()
@@ -428,7 +699,10 @@ class MapSearchRepository(
 
     /**
      * Преобразование объекта 2ГИС
-     * в модель MapPlace.
+     * в модель организации.
+     *
+     * Собственные маркеры здесь
+     * больше не создаются.
      */
     private fun convertToMapPlace(
         item: DirectoryObject,
@@ -436,11 +710,8 @@ class MapSearchRepository(
         userLongitude: Double
     ): MapPlace? {
 
-        // Используем готовую позицию SDK.
-        // GeoPointWithElevation вручную
-        // создавать не требуется.
-        val position = item.markerPosition
-            ?: return null
+        val position =
+            item.markerPosition ?: return null
 
         val placeLatitude =
             position.latitude.value
@@ -448,33 +719,15 @@ class MapSearchRepository(
         val placeLongitude =
             position.longitude.value
 
-        // ====================================
-        // Расстояние по прямой
-        // ====================================
-
-        val distanceResults = FloatArray(1)
+        // Вычисляем расстояние по прямой.
+        val distances = FloatArray(1)
 
         Location.distanceBetween(
             userLatitude,
             userLongitude,
             placeLatitude,
             placeLongitude,
-            distanceResults
-        )
-
-        val distanceMeters =
-            distanceResults[0]
-
-        // ====================================
-        // Маркер организации
-        // ====================================
-
-        val marker = Marker(
-            MarkerOptions(
-                position = position,
-                icon = null,
-                text = item.title
-            )
+            distances
         )
 
         return MapPlace(
@@ -482,13 +735,12 @@ class MapSearchRepository(
             address = formatAddress(item),
             latitude = placeLatitude,
             longitude = placeLongitude,
-            distanceMeters = distanceMeters,
-            marker = marker
+            distanceMeters = distances[0]
         )
     }
 
     /**
-     * Получение адреса организации.
+     * Формирование адреса организации.
      */
     private fun formatAddress(
         item: DirectoryObject

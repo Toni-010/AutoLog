@@ -3,13 +3,17 @@ package com.example.autolog.ui.screens
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.net.Uri
 import android.os.Looper
 import android.util.Log
+import android.widget.Toast
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -46,6 +50,8 @@ import kotlin.coroutines.resume
 import ru.dgis.sdk.coordinates.GeoPoint
 import ru.dgis.sdk.map.*
 
+private const val MAP_TAG = "AutoLogMaps"
+
 /**
  * Проверяет разрешения на геолокацию.
  */
@@ -69,7 +75,8 @@ private fun hasLocationPermission(
 }
 
 /**
- * Получает текущее местоположение Android.
+ * Получение координат через GPS
+ * или сетевого провайдера Android.
  */
 @SuppressLint("MissingPermission")
 private suspend fun getDeviceLocation(
@@ -150,15 +157,133 @@ private suspend fun getDeviceLocation(
 }
 
 /**
- * Экран карты АЗС и СТО AutoLog.
+ * Открывает маршрут во внешнем 2ГИС.
+ *
+ * Сначала пробует мобильное приложение,
+ * затем — веб-версию.
+ *
+ * Используется проверенный формат:
+ * /directions/points/from|to
+ */
+private fun openRouteIn2Gis(
+    context: Context,
+    location: Location,
+    place: MapPlace
+) {
+
+    // Для ссылок 2ГИС:
+    // сначала долгота, затем широта.
+    val from =
+        "${location.longitude},${location.latitude}"
+
+    val to =
+        "${place.longitude},${place.latitude}"
+
+    // Мобильная ссылка.
+    val appUri = Uri.parse(
+        "dgis://2gis.ru/routeSearch/" +
+                "rsType/car/from/$from/to/$to"
+    )
+
+    // Проверенный формат веб-маршрута.
+    val webUri = Uri.parse(
+        "https://2gis.ru/directions/points/" +
+                "$from%7C$to"
+    )
+
+    Log.d(
+        MAP_TAG,
+        "Маршрут к организации: ${place.name}"
+    )
+
+    Log.d(
+        MAP_TAG,
+        "Начальная точка: $from"
+    )
+
+    Log.d(
+        MAP_TAG,
+        "Конечная точка: $to"
+    )
+
+    try {
+
+        val appIntent = Intent(
+            Intent.ACTION_VIEW,
+            appUri
+        ).apply {
+
+            setPackage("ru.dublgis.dgismobile")
+        }
+
+        context.startActivity(appIntent)
+
+        Log.d(
+            MAP_TAG,
+            "Маршрут открыт в мобильном 2ГИС"
+        )
+
+    } catch (e: ActivityNotFoundException) {
+
+        try {
+
+            val webIntent = Intent(
+                Intent.ACTION_VIEW,
+                webUri
+            )
+
+            context.startActivity(webIntent)
+
+            Log.d(
+                MAP_TAG,
+                "Маршрут открыт в браузере"
+            )
+
+        } catch (webError: Exception) {
+
+            Log.e(
+                MAP_TAG,
+                "Ошибка открытия веб-маршрута",
+                webError
+            )
+
+            Toast.makeText(
+                context,
+                "Не удалось открыть маршрут",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+
+    } catch (e: Exception) {
+
+        Log.e(
+            MAP_TAG,
+            "Ошибка открытия маршрута",
+            e
+        )
+
+        Toast.makeText(
+            context,
+            "Не удалось открыть 2ГИС",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+}
+
+/**
+ * Экран карт AutoLog.
  *
  * Реализованы:
  * - карта 2ГИС;
  * - GPS;
- * - поиск организаций;
- * - адреса и расстояния;
- * - отображение маркеров;
- * - переход к выбранной организации.
+ * - поиск АЗС и СТО;
+ * - список найденных организаций;
+ * - сворачивание списка;
+ * - выбор организации;
+ * - перемещение камеры;
+ * - построение маршрута.
+ *
+ * Дополнительные маркеры не используются.
  */
 @Composable
 fun MapScreen(
@@ -166,7 +291,7 @@ fun MapScreen(
 ) {
 
     // ========================================
-    // Инициализация
+    // Контексты и SDK
     // ========================================
 
     val context = LocalContext.current
@@ -196,16 +321,7 @@ fun MapScreen(
     val scope = rememberCoroutineScope()
 
     // ========================================
-    // Менеджер маркеров
-    // ========================================
-
-    var mapObjectManager by remember {
-
-        mutableStateOf<MapObjectManager?>(null)
-    }
-
-    // ========================================
-    // GPS
+    // Состояния геолокации
     // ========================================
 
     var permissionGranted by remember {
@@ -238,7 +354,7 @@ fun MapScreen(
     }
 
     // ========================================
-    // Поиск организаций
+    // Состояния поиска
     // ========================================
 
     var isSearching by remember {
@@ -268,8 +384,14 @@ fun MapScreen(
         mutableStateOf<MapPlace?>(null)
     }
 
-    // Используем для игнорирования
-    // ответов старых запросов.
+    // Новый параметр:
+    // развёрнут ли список организаций.
+    var isListExpanded by remember {
+
+        mutableStateOf(false)
+    }
+
+    // Защита от устаревших ответов.
     var searchToken by remember {
 
         mutableIntStateOf(0)
@@ -279,32 +401,20 @@ fun MapScreen(
     // Освобождение ресурсов
     // ========================================
 
-
-    DisposableEffect(mapViewModel, searchRepository) {
+    DisposableEffect(
+        mapViewModel,
+        searchRepository
+    ) {
 
         onDispose {
 
-            // Отменяем незавершённое
-            // определение города и поиск.
+            // Отменяем незавершённые операции.
             searchRepository.close()
 
-            try {
-
-                mapObjectManager?.removeAll()
-
-            } catch (e: Exception) {
-
-                Log.e(
-                    "AutoLogMaps",
-                    "Ошибка удаления маркеров",
-                    e
-                )
-            }
-
+            // Закрываем контроллер карты.
             mapViewModel.close()
         }
     }
-
 
     // ========================================
     // Запрос разрешений
@@ -339,6 +449,10 @@ fun MapScreen(
             }
         }
 
+    // ========================================
+    // Проверка разрешений при запуске
+    // ========================================
+
     LaunchedEffect(Unit) {
 
         if (!hasLocationPermission(context)) {
@@ -353,39 +467,7 @@ fun MapScreen(
     }
 
     // ========================================
-    // Создание менеджера объектов
-    // ========================================
-
-    LaunchedEffect(mapViewModel) {
-
-        try {
-
-            val map = mapViewModel.awaitMap()
-
-            mapObjectManager =
-                MapObjectManager(map)
-
-            Log.d(
-                "AutoLogMaps",
-                "Менеджер маркеров создан"
-            )
-
-        } catch (e: CancellationException) {
-
-            throw e
-
-        } catch (e: Exception) {
-
-            Log.e(
-                "AutoLogMaps",
-                "Ошибка создания менеджера маркеров",
-                e
-            )
-        }
-    }
-
-    // ========================================
-    // GPS и перемещение камеры
+    // Получение GPS
     // ========================================
 
     LaunchedEffect(
@@ -412,18 +494,19 @@ fun MapScreen(
             if (location == null) {
 
                 locationMessage =
-                    "Не удалось определить местоположение."
+                    "Не удалось определить местоположение. " +
+                            "Проверьте GPS."
 
                 return@LaunchedEffect
             }
 
-            // Обновляем GPS.
             currentLocation = location
 
             locationMessage =
                 "Местоположение определено"
 
-            // Устаревший поиск игнорируем.
+            // При новом GPS сбрасываем
+            // результаты предыдущего поиска.
             searchToken++
 
             searchResults = emptyList()
@@ -436,8 +519,7 @@ fun MapScreen(
 
             selectedPlace = null
 
-            // Удаляем предыдущие маркеры.
-            mapObjectManager?.removeAll()
+            isListExpanded = false
 
             // Перемещаем камеру на пользователя.
             val map = mapViewModel.awaitMap()
@@ -453,7 +535,7 @@ fun MapScreen(
             )
 
             Log.d(
-                "AutoLogMaps",
+                MAP_TAG,
                 "GPS: ${location.latitude}, " +
                         "${location.longitude}"
             )
@@ -480,72 +562,7 @@ fun MapScreen(
     }
 
     // ========================================
-    // Обновление маркеров
-    // ========================================
-
-    LaunchedEffect(
-        searchResults,
-        mapObjectManager
-    ) {
-
-        val manager = mapObjectManager
-            ?: return@LaunchedEffect
-
-        try {
-
-            // Удаляем предыдущие маркеры.
-            manager.removeAll()
-
-            if (searchResults.isEmpty()) {
-
-                return@LaunchedEffect
-            }
-
-            // Создаём временную стандартную
-            // иконку маркера.
-            val markerIcon = imageFromResource(
-                sdkContext,
-                android.R.drawable.ic_menu_mylocation
-            )
-
-            // Маркеры уже созданы
-            // в MapSearchRepository.
-            val markers = searchResults.mapNotNull {
-                    place ->
-
-                place.marker
-            }
-
-            // Назначаем им иконки.
-            markers.forEach { marker ->
-
-                marker.icon = markerIcon
-            }
-
-            // Добавляем все объекты на карту.
-            manager.addObjects(markers)
-
-            Log.d(
-                "AutoLogMaps",
-                "Маркеров добавлено: ${markers.size}"
-            )
-
-        } catch (e: CancellationException) {
-
-            throw e
-
-        } catch (e: Exception) {
-
-            Log.e(
-                "AutoLogMaps",
-                "Ошибка отображения маркеров",
-                e
-            )
-        }
-    }
-
-    // ========================================
-    // Поиск АЗС или СТО
+    // Поиск организаций
     // ========================================
 
     fun searchPlaces(searchText: String) {
@@ -566,8 +583,7 @@ fun MapScreen(
 
         searchToken++
 
-        val currentSearchToken =
-            searchToken
+        val currentSearchToken = searchToken
 
         isSearching = true
 
@@ -576,6 +592,8 @@ fun MapScreen(
         selectedPlace = null
 
         searchResults = emptyList()
+
+        isListExpanded = false
 
         searchMessage =
             "Выполняется поиск: $searchText..."
@@ -589,7 +607,6 @@ fun MapScreen(
 
                 scope.launch(Dispatchers.Main) {
 
-                    // Игнорируем устаревшие ответы.
                     if (
                         currentSearchToken != searchToken
                     ) {
@@ -600,10 +617,14 @@ fun MapScreen(
 
                     isSearching = false
 
+                    // После успешного поиска
+                    // раскрываем список.
+                    isListExpanded = places.isNotEmpty()
+
                     searchMessage =
                         if (places.isEmpty()) {
 
-                            "Организации с координатами " +
+                            "Поблизости организации " +
                                     "не найдены."
 
                         } else {
@@ -628,6 +649,8 @@ fun MapScreen(
 
                     searchResults = emptyList()
 
+                    isListExpanded = false
+
                     searchMessage =
                         "Ошибка поиска: $error"
                 }
@@ -636,12 +659,16 @@ fun MapScreen(
     }
 
     // ========================================
-    // Переход к выбранной организации
+    // Выбор организации
     // ========================================
 
     fun focusOnPlace(place: MapPlace) {
 
         selectedPlace = place
+
+        // После выбора сворачиваем список.
+        // Карта получает больше места.
+        isListExpanded = false
 
         scope.launch {
 
@@ -660,15 +687,19 @@ fun MapScreen(
                 )
 
                 Log.d(
-                    "AutoLogMaps",
+                    MAP_TAG,
                     "Выбрана организация: " +
                             place.name
                 )
 
+            } catch (e: CancellationException) {
+
+                throw e
+
             } catch (e: Exception) {
 
                 Log.e(
-                    "AutoLogMaps",
+                    MAP_TAG,
                     "Ошибка перехода к организации",
                     e
                 )
@@ -688,11 +719,12 @@ fun MapScreen(
     ) {
 
         // ------------------------------------
-        // Назад
+        // Кнопка назад
         // ------------------------------------
 
         TextButton(
             onClick = onBack,
+
             modifier = Modifier.padding(
                 start = 8.dp,
                 top = 4.dp
@@ -708,8 +740,10 @@ fun MapScreen(
 
         Text(
             text = "Карта АЗС и СТО",
+
             style =
                 MaterialTheme.typography.titleLarge,
+
             modifier = Modifier.padding(
                 start = 16.dp,
                 end = 16.dp,
@@ -723,10 +757,13 @@ fun MapScreen(
 
         Text(
             text = locationMessage,
+
             style =
                 MaterialTheme.typography.bodySmall,
+
             color =
                 MaterialTheme.colorScheme.onSurfaceVariant,
+
             modifier = Modifier.padding(
                 horizontal = 16.dp
             )
@@ -745,8 +782,10 @@ fun MapScreen(
                     location.latitude,
                     location.longitude
                 ),
+
                 style =
                     MaterialTheme.typography.bodySmall,
+
                 modifier = Modifier.padding(
                     start = 16.dp,
                     end = 16.dp,
@@ -756,7 +795,7 @@ fun MapScreen(
         }
 
         // ------------------------------------
-        // Кнопка GPS
+        // Моё местоположение
         // ------------------------------------
 
         Button(
@@ -778,12 +817,14 @@ fun MapScreen(
                     )
                 }
             },
+
             enabled = !isLocating,
+
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
                     horizontal = 16.dp,
-                    vertical = 10.dp
+                    vertical = 8.dp
                 )
         ) {
 
@@ -816,6 +857,7 @@ fun MapScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp),
+
             horizontalArrangement =
                 Arrangement.spacedBy(8.dp)
         ) {
@@ -824,9 +866,11 @@ fun MapScreen(
                 onClick = {
                     searchPlaces("АЗС")
                 },
+
                 enabled = !isSearching &&
                         !isLocating &&
                         currentLocation != null,
+
                 modifier = Modifier.weight(1f)
             ) {
 
@@ -837,9 +881,11 @@ fun MapScreen(
                 onClick = {
                     searchPlaces("Автосервис")
                 },
+
                 enabled = !isSearching &&
                         !isLocating &&
                         currentLocation != null,
+
                 modifier = Modifier.weight(1f)
             ) {
 
@@ -848,7 +894,7 @@ fun MapScreen(
         }
 
         // ------------------------------------
-        // Загрузка
+        // Индикатор загрузки
         // ------------------------------------
 
         if (isSearching) {
@@ -865,146 +911,249 @@ fun MapScreen(
         }
 
         // ------------------------------------
-        // Сообщение о результатах
+        // Сообщение поиска
         // ------------------------------------
 
         if (searchMessage.isNotEmpty()) {
 
             Text(
                 text = searchMessage,
+
                 style =
                     MaterialTheme.typography.bodySmall,
+
                 color =
                     MaterialTheme.colorScheme.onSurfaceVariant,
+
                 modifier = Modifier.padding(
                     horizontal = 16.dp,
-                    vertical = 8.dp
+                    vertical = 6.dp
                 )
             )
         }
 
         // ====================================
-        // Список организаций
+        // Сворачиваемый список
         // ====================================
 
         if (searchResults.isNotEmpty()) {
 
-            Text(
-                text =
-                    if (selectedSearchType == "АЗС") {
-                        "Найденные АЗС"
-                    } else {
-                        "Найденные автосервисы"
-                    },
-                style =
-                    MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(
-                    start = 16.dp,
-                    end = 16.dp,
-                    top = 6.dp,
-                    bottom = 4.dp
-                )
-            )
-
-            Text(
-                text = "Нажмите на организацию, " +
-                        "чтобы показать её на карте.",
-                style =
-                    MaterialTheme.typography.bodySmall,
-                color =
-                    MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(
-                    horizontal = 16.dp
-                )
-            )
-
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 220.dp)
-                    .verticalScroll(
-                        rememberScrollState()
-                    )
-                    .padding(horizontal = 16.dp)
+                    .padding(
+                        start = 16.dp,
+                        end = 8.dp,
+                        top = 2.dp
+                    ),
+
+                horizontalArrangement =
+                    Arrangement.SpaceBetween
             ) {
 
-                searchResults.forEachIndexed {
-                        index, place ->
+                Text(
+                    text =
+                        if (selectedSearchType == "АЗС") {
+                            "Найденные АЗС"
+                        } else {
+                            "Найденные СТО"
+                        },
 
-                    val isSelected =
-                        selectedPlace == place
+                    style =
+                        MaterialTheme.typography.titleSmall,
 
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                focusOnPlace(place)
-                            }
-                            .padding(vertical = 8.dp)
-                    ) {
+                    modifier = Modifier.padding(top = 12.dp)
+                )
 
-                        Text(
-                            text =
-                                "${index + 1}. ${place.name}",
-                            style =
-                                MaterialTheme.typography.titleSmall,
-                            color =
-                                if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
+                TextButton(
+                    onClick = {
+
+                        isListExpanded = !isListExpanded
+                    }
+                ) {
+
+                    Text(
+                        if (isListExpanded) {
+                            "▲ Свернуть"
+                        } else {
+                            "▼ Показать список"
+                        }
+                    )
+                }
+            }
+
+            // --------------------------------
+            // Развёрнутое содержимое
+            // --------------------------------
+
+            if (isListExpanded) {
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 190.dp)
+                        .verticalScroll(
+                            rememberScrollState()
+                        )
+                        .padding(horizontal = 16.dp)
+                ) {
+
+                    searchResults.forEachIndexed {
+                            index, place ->
+
+                        val isSelected =
+                            selectedPlace == place
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    focusOnPlace(place)
                                 }
-                        )
+                                .padding(vertical = 8.dp)
+                        ) {
 
-                        Spacer(
-                            modifier = Modifier.height(4.dp)
-                        )
+                            Text(
+                                text =
+                                    "${index + 1}. ${place.name}",
 
-                        Text(
-                            text = "Адрес: ${place.address}",
-                            style =
-                                MaterialTheme.typography.bodySmall,
-                            color =
-                                MaterialTheme.colorScheme
-                                    .onSurfaceVariant
-                        )
+                                style =
+                                    MaterialTheme.typography.titleSmall,
 
-                        Spacer(
-                            modifier = Modifier.height(2.dp)
-                        )
-
-                        Text(
-                            text =
-                                "Расстояние: ${place.distanceText}",
-                            style =
-                                MaterialTheme.typography.bodySmall,
-                            color =
-                                MaterialTheme.colorScheme.primary
-                        )
-
-                        if (isSelected) {
+                                color =
+                                    if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                            )
 
                             Spacer(
-                                modifier = Modifier.height(4.dp)
+                                modifier = Modifier.height(3.dp)
                             )
 
                             Text(
-                                text = "📍 Показано на карте",
+                                text =
+                                    "Адрес: ${place.address}",
+
                                 style =
                                     MaterialTheme.typography.bodySmall,
+
+                                color =
+                                    MaterialTheme.colorScheme
+                                        .onSurfaceVariant
+                            )
+
+                            Text(
+                                text =
+                                    "Расстояние: " +
+                                            place.distanceText,
+
+                                style =
+                                    MaterialTheme.typography.bodySmall,
+
                                 color =
                                     MaterialTheme.colorScheme.primary
                             )
                         }
-                    }
 
-                    HorizontalDivider()
+                        HorizontalDivider()
+                    }
                 }
             }
         }
 
         // ====================================
-        // Интерактивная карта 2ГИС
+        // Выбранная организация
+        // ====================================
+
+        selectedPlace?.let { place ->
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = 16.dp,
+                        vertical = 6.dp
+                    )
+            ) {
+
+                Text(
+                    text = "Выбрано: ${place.name}",
+
+                    style =
+                        MaterialTheme.typography.titleSmall,
+
+                    color =
+                        MaterialTheme.colorScheme.primary
+                )
+
+                Spacer(
+                    modifier = Modifier.height(3.dp)
+                )
+
+                Text(
+                    text = place.address,
+
+                    style =
+                        MaterialTheme.typography.bodySmall,
+
+                    color =
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Text(
+                    text =
+                        "По прямой: ${place.distanceText}",
+
+                    style =
+                        MaterialTheme.typography.bodySmall
+                )
+            }
+
+            // --------------------------------
+            // Построить маршрут
+            // --------------------------------
+
+            Button(
+                onClick = {
+
+                    val location = currentLocation
+
+                    if (location != null) {
+
+                        openRouteIn2Gis(
+                            context = context,
+                            location = location,
+                            place = place
+                        )
+
+                    } else {
+
+                        Toast.makeText(
+                            context,
+                            "Сначала определите местоположение",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
+
+                enabled = currentLocation != null,
+
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        horizontal = 16.dp,
+                        vertical = 4.dp
+                    )
+            ) {
+
+                Text("🚗 Построить маршрут")
+            }
+        }
+
+        // ====================================
+        // Карта 2ГИС
         // ====================================
 
         AndroidView(
@@ -1017,6 +1166,7 @@ fun MapScreen(
                     )
                 }
             },
+
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
