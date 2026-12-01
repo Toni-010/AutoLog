@@ -20,10 +20,14 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 import ru.dgis.sdk.Context
+import ru.dgis.sdk.Meter
+import ru.dgis.sdk.coordinates.GeoPoint
 import ru.dgis.sdk.directory.DirectoryObject
 import ru.dgis.sdk.directory.ObjectType
 import ru.dgis.sdk.directory.SearchManager
 import ru.dgis.sdk.directory.SearchQueryBuilder
+import ru.dgis.sdk.directory.SortingType
+import ru.dgis.sdk.geometry.PointGeometry
 import ru.dgis.sdk.map.Marker
 import ru.dgis.sdk.map.MarkerOptions
 
@@ -33,13 +37,13 @@ import kotlin.coroutines.resume
 /**
  * Репозиторий поиска организаций AutoLog.
  *
- * Возможности:
- * 1. Определение города по GPS.
- * 2. Поиск организаций через 2ГИС.
- * 3. Получение адресов и координат.
- * 4. Расчёт расстояний по прямой.
- * 5. Сортировка результатов.
- * 6. Создание маркеров для карты.
+ * Выполняет:
+ * - определение города по GPS;
+ * - географический поиск через 2ГИС;
+ * - получение адресов и координат;
+ * - вычисление расстояний;
+ * - сортировку по расстоянию;
+ * - создание маркеров карты.
  */
 class MapSearchRepository(
     sdkContext: Context,
@@ -56,16 +60,33 @@ class MapSearchRepository(
         SupervisorJob() + Dispatchers.Main.immediate
     )
 
+    companion object {
+
+        private const val TAG = "AutoLogMaps"
+
+        // Первый тест географического поиска.
+        // Для поиска от точки используем
+        // радиус не более 2000 метров.
+        private const val SEARCH_RADIUS = 2000f
+
+        private const val RESULT_LIMIT = 10
+    }
+
     /**
-     * Освобождение задач при закрытии экрана.
+     * Закрытие репозитория.
      */
     fun close() {
         scope.cancel()
     }
 
     /**
-     * Поиск АЗС или автосервисов
-     * по текущему местоположению.
+     * Поиск организаций рядом с пользователем.
+     *
+     * @param latitude широта пользователя
+     * @param longitude долгота пользователя
+     * @param searchText "АЗС" или "Автосервис"
+     * @param onResult найденные организации
+     * @param onError сообщение об ошибке
      */
     fun searchNearby(
         latitude: Double,
@@ -75,7 +96,10 @@ class MapSearchRepository(
         onError: (String) -> Unit
     ) {
 
-        // Проверяем координаты.
+        // ====================================
+        // Проверка GPS-координат
+        // ====================================
+
         if (
             !latitude.isFinite() ||
             !longitude.isFinite() ||
@@ -95,72 +119,97 @@ class MapSearchRepository(
             try {
 
                 Log.d(
-                    "AutoLogMaps",
+                    TAG,
                     "GPS: $latitude, $longitude"
                 )
 
                 // =================================
-                // Определяем город
+                // Определение города по GPS
                 // =================================
 
                 Log.d(
-                    "AutoLogMaps",
+                    TAG,
                     "Определяем город по GPS..."
                 )
 
                 val city = withTimeoutOrNull(12000L) {
 
                     resolveCity(
-                        latitude,
-                        longitude
+                        latitude = latitude,
+                        longitude = longitude
                     )
                 }
 
                 if (city.isNullOrBlank()) {
 
                     Log.e(
-                        "AutoLogMaps",
+                        TAG,
                         "Не удалось определить город"
                     )
 
                     onError(
                         "Не удалось определить город " +
-                                "по GPS. Проверьте интернет " +
-                                "и попробуйте ещё раз."
+                                "по GPS."
                     )
 
                     return@launch
                 }
 
                 Log.d(
-                    "AutoLogMaps",
+                    TAG,
                     "Определён город: $city"
                 )
 
                 // =================================
-                // Формируем поисковый запрос
+                // Центр географического поиска
                 // =================================
+
+                val userPoint = GeoPoint(
+                    latitude = latitude,
+                    longitude = longitude
+                )
 
                 val queryText =
                     "$searchText $city"
 
                 Log.d(
-                    "AutoLogMaps",
-                    "Начат поиск: $queryText"
+                    TAG,
+                    "Географический поиск: $queryText"
                 )
 
-                // Используем параметры,
-                // которые уже прошли проверку.
+                Log.d(
+                    TAG,
+                    "Центр: $latitude, $longitude"
+                )
+
+                Log.d(
+                    TAG,
+                    "Радиус: $SEARCH_RADIUS метров"
+                )
+
+                // =================================
+                // Формирование запроса 2ГИС
+                // =================================
+
                 val query = SearchQueryBuilder()
                     .setQueryText(queryText)
                     .setAllowedResultTypes(
                         listOf(ObjectType.BRANCH)
                     )
-                    .setPageSize(10)
+                    .setRestrictionGeometry(
+                        PointGeometry(userPoint)
+                    )
+                    .setRadius(
+                        Meter(SEARCH_RADIUS)
+                    )
+                    .setSortingType(
+                        SortingType.BY_DISTANCE
+                    )
+                    .setPageSize(RESULT_LIMIT)
                     .build()
 
                 // =================================
-                // Поиск через 2ГИС
+                // Отправка запроса
                 // =================================
 
                 val searchFuture =
@@ -174,6 +223,9 @@ class MapSearchRepository(
                             result.firstPage?.items
                                 ?: emptyList()
 
+                        // Преобразуем объекты,
+                        // оставляя только записи
+                        // с доступными координатами.
                         val places = objects
                             .mapNotNull { item ->
 
@@ -183,20 +235,29 @@ class MapSearchRepository(
                                     userLongitude = longitude
                                 )
                             }
+                            .filter { place ->
+
+                                // Дополнительно
+                                // проверяем расстояние
+                                // на стороне приложения.
+                                place.distanceMeters <=
+                                        SEARCH_RADIUS
+                            }
                             .sortedBy { place ->
 
                                 place.distanceMeters
                             }
+                            .take(RESULT_LIMIT)
 
                         Log.d(
-                            "AutoLogMaps",
+                            TAG,
                             "Получено объектов: " +
                                     "${objects.size}"
                         )
 
                         Log.d(
-                            "AutoLogMaps",
-                            "Объектов с координатами: " +
+                            TAG,
+                            "В пределах радиуса: " +
                                     "${places.size}"
                         )
 
@@ -204,7 +265,7 @@ class MapSearchRepository(
                                 index, place ->
 
                             Log.d(
-                                "AutoLogMaps",
+                                TAG,
                                 "${index + 1}. " +
                                         "${place.name} | " +
                                         "${place.address} | " +
@@ -217,7 +278,7 @@ class MapSearchRepository(
                     } catch (e: Exception) {
 
                         Log.e(
-                            "AutoLogMaps",
+                            TAG,
                             "Ошибка обработки результатов",
                             e
                         )
@@ -232,8 +293,9 @@ class MapSearchRepository(
                 searchFuture.onError { error ->
 
                     Log.e(
-                        "AutoLogMaps",
-                        "Ошибка поиска 2ГИС: $error"
+                        TAG,
+                        "Ошибка географического " +
+                                "поиска: $error"
                     )
 
                     onError(
@@ -248,7 +310,7 @@ class MapSearchRepository(
             } catch (e: Exception) {
 
                 Log.e(
-                    "AutoLogMaps",
+                    TAG,
                     "Ошибка поиска организаций",
                     e
                 )
@@ -261,11 +323,13 @@ class MapSearchRepository(
     }
 
     /**
-     * Обратное геокодирование:
-     * GPS-координаты -> название города.
+     * Определение города по координатам.
      *
-     * Android 13+: асинхронный API.
-     * Старые версии: выполнение в IO-потоке.
+     * Android 13 и новее:
+     * асинхронный Geocoder.
+     *
+     * Android 12 и старше:
+     * Geocoder в IO-потоке.
      */
     private suspend fun resolveCity(
         latitude: Double,
@@ -309,7 +373,7 @@ class MapSearchRepository(
                             ) {
 
                                 Log.e(
-                                    "AutoLogMaps",
+                                    TAG,
                                     "Ошибка Geocoder: " +
                                             errorMessage
                                 )
@@ -330,11 +394,12 @@ class MapSearchRepository(
                 withContext(Dispatchers.IO) {
 
                     @Suppress("DEPRECATION")
-                    val result = geocoder.getFromLocation(
-                        latitude,
-                        longitude,
-                        5
-                    )
+                    val result =
+                        geocoder.getFromLocation(
+                            latitude,
+                            longitude,
+                            5
+                        )
 
                     result ?: emptyList()
                 }
@@ -344,10 +409,9 @@ class MapSearchRepository(
             return null
         }
 
-        // Сначала ищем название населённого
-        // пункта. Только затем используем
-        // административный район.
-        val city = addresses
+        // Название города имеет приоритет
+        // перед административным районом.
+        return addresses
             .firstNotNullOfOrNull { address ->
 
                 address.locality
@@ -360,8 +424,6 @@ class MapSearchRepository(
                     ?.trim()
                     ?.takeIf { it.isNotEmpty() }
             }
-
-        return city
     }
 
     /**
@@ -374,9 +436,9 @@ class MapSearchRepository(
         userLongitude: Double
     ): MapPlace? {
 
-        // Получаем координаты из SDK.
-        // Отдельно создавать
-        // GeoPointWithElevation не нужно.
+        // Используем готовую позицию SDK.
+        // GeoPointWithElevation вручную
+        // создавать не требуется.
         val position = item.markerPosition
             ?: return null
 
@@ -386,8 +448,10 @@ class MapSearchRepository(
         val placeLongitude =
             position.longitude.value
 
-        // Рассчитываем расстояние
-        // от пользователя до организации.
+        // ====================================
+        // Расстояние по прямой
+        // ====================================
+
         val distanceResults = FloatArray(1)
 
         Location.distanceBetween(
@@ -398,7 +462,13 @@ class MapSearchRepository(
             distanceResults
         )
 
-        // Создаём маркер.
+        val distanceMeters =
+            distanceResults[0]
+
+        // ====================================
+        // Маркер организации
+        // ====================================
+
         val marker = Marker(
             MarkerOptions(
                 position = position,
@@ -412,13 +482,13 @@ class MapSearchRepository(
             address = formatAddress(item),
             latitude = placeLatitude,
             longitude = placeLongitude,
-            distanceMeters = distanceResults[0],
+            distanceMeters = distanceMeters,
             marker = marker
         )
     }
 
     /**
-     * Формирование читаемого адреса.
+     * Получение адреса организации.
      */
     private fun formatAddress(
         item: DirectoryObject
