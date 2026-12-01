@@ -185,8 +185,12 @@ fun CarListScreen(
         mutableStateOf(false)
     }
 
-    // НОВОЕ: экран карты 2ГИС.
     var showMap by remember {
+        mutableStateOf(false)
+    }
+
+    // Экран встроенного руководства пользователя.
+    var showHelp by remember {
         mutableStateOf(false)
     }
 
@@ -229,6 +233,7 @@ fun CarListScreen(
         showStatistics = false
         showExport = false
         showMap = false
+        showHelp = false
     }
 
     // ========================================
@@ -245,6 +250,7 @@ fun CarListScreen(
                     !showStatistics &&
                     !showExport &&
                     !showMap &&
+                    !showHelp &&
                     !showAddForm &&
                     editingCar == null &&
                     deletingCar == null
@@ -257,9 +263,14 @@ fun CarListScreen(
         showExport = false
     }
 
-    // НОВОЕ: возврат с карты.
+    // Возврат с карты.
     BackHandler(enabled = showMap) {
         showMap = false
+    }
+
+    // Возврат со справки.
+    BackHandler(enabled = showHelp) {
+        showHelp = false
     }
 
     // ========================================
@@ -269,7 +280,20 @@ fun CarListScreen(
     when {
 
         // ------------------------------------
-        // НОВОЕ: Карты АЗС и СТО
+        // Встроенная справка AutoLog
+        // ------------------------------------
+
+        showHelp -> {
+
+            HelpScreen(
+                onBack = {
+                    showHelp = false
+                }
+            )
+        }
+
+        // ------------------------------------
+        // Карты АЗС и СТО
         // ------------------------------------
 
         showMap -> {
@@ -334,6 +358,7 @@ fun CarListScreen(
                     showStatistics = false
                     showExport = false
                     showMap = false
+                    showHelp = false
                 }
             )
         }
@@ -561,7 +586,7 @@ fun CarListScreen(
                         }
 
                         // ----------------------------
-                        // НОВОЕ: Карты 2ГИС
+                        // Карты 2ГИС
                         // ----------------------------
 
                         OutlinedButton(
@@ -577,6 +602,25 @@ fun CarListScreen(
                         ) {
 
                             Text("🗺 Карты АЗС и СТО")
+                        }
+
+                        // ----------------------------
+                        // Встроенная справка
+                        // ----------------------------
+
+                        OutlinedButton(
+                            onClick = {
+                                showHelp = true
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors =
+                                ButtonDefaults.outlinedButtonColors(
+                                    contentColor =
+                                        MaterialTheme.colorScheme.primary
+                                )
+                        ) {
+
+                            Text("📖 Справка")
                         }
 
                         // ----------------------------
@@ -726,6 +770,7 @@ fun CarListScreen(
                                     showStatistics = false
                                     showExport = false
                                     showMap = false
+                                    showHelp = false
                                 },
 
                                 onEdit = {

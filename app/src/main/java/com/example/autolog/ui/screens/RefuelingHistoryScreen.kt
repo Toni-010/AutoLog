@@ -44,7 +44,7 @@ fun RefuelingHistoryScreen(
     val refuelings by viewModel.refuelings
         .collectAsStateWithLifecycle()
 
-    // НОВОЕ: получаем рассчитанный расход топлива.
+    // Получаем рассчитанный расход топлива.
     val consumption by viewModel.fuelConsumption
         .collectAsStateWithLifecycle()
 
@@ -87,6 +87,21 @@ fun RefuelingHistoryScreen(
     val totalExpenses = refuelings.sumOf {
         it.totalCost
     }
+
+    // ============================================
+    // Последний рассчитанный интервал расхода.
+    //
+    // Выбираем по дате окончания, а не по
+    // позиции в списке, чтобы результат
+    // не зависел от порядка сортировки.
+    //
+    // Даты используются в формате YYYY-MM-DD.
+    // ============================================
+
+    val latestInterval = consumption.intervals.maxWithOrNull(
+        compareBy<ConsumptionInterval> { it.endDate }
+            .thenBy { it.startDate }
+    )
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -165,7 +180,10 @@ fun RefuelingHistoryScreen(
             contentPadding = PaddingValues(bottom = 96.dp)
         ) {
 
-            // 1. Статистика количества и расходов.
+            // ====================================
+            // 1. Статистика количества и расходов
+            // ====================================
+
             item {
 
                 Row(
@@ -187,7 +205,10 @@ fun RefuelingHistoryScreen(
                 }
             }
 
-            // 2. НОВОЕ: средний расход топлива.
+            // ====================================
+            // 2. Общая статистика расхода топлива
+            // ====================================
+
             item {
 
                 FuelConsumptionSummaryCard(
@@ -195,32 +216,38 @@ fun RefuelingHistoryScreen(
                 )
             }
 
-            // 3. НОВОЕ: результаты отдельных интервалов.
-            if (consumption.intervals.isNotEmpty()) {
+            // ====================================
+            // 3. Только последний интервал расхода
+            //
+            // Раньше здесь выводились все интервалы
+            // через items(consumption.intervals).
+            //
+            // Теперь отображается одна карточка.
+            // ====================================
+
+            if (latestInterval != null) {
 
                 item {
 
                     Text(
-                        text = "Расход по интервалам",
+                        text = "Последний интервал расхода",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
 
-                items(
-                    items = consumption.intervals,
-                    key = { interval ->
-                        "${interval.startDate}_${interval.endDate}"
-                    }
-                ) { interval ->
+                item {
 
                     ConsumptionIntervalCard(
-                        interval = interval
+                        interval = latestInterval
                     )
                 }
             }
 
-            // 4. Заголовок истории.
+            // ====================================
+            // 4. Заголовок истории
+            // ====================================
+
             item {
 
                 Text(
@@ -230,7 +257,10 @@ fun RefuelingHistoryScreen(
                 )
             }
 
-            // 5. История заправок.
+            // ====================================
+            // 5. Полная история заправок
+            // ====================================
+
             if (refuelings.isEmpty()) {
 
                 item {
@@ -498,7 +528,7 @@ private fun RefuelingStatCard(
 }
 
 // --------------------------------------------
-// НОВОЕ: общая статистика расхода топлива.
+// Общая статистика расхода топлива.
 // --------------------------------------------
 
 @Composable
@@ -580,7 +610,8 @@ private fun FuelConsumptionSummaryCard(
 }
 
 // --------------------------------------------
-// НОВОЕ: карточка расхода за один интервал.
+// Карточка расхода за один интервал.
+// Теперь вызывается только для последнего.
 // --------------------------------------------
 
 @Composable
